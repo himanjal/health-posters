@@ -284,3 +284,19 @@ def Workouts_render(data):
     from healthposters.posters import Options
     from healthposters.posters.activity import Workouts
     return Workouts.render(data, Options(interactive=False))[0][1]
+
+
+def test_poster_order_and_fitness_trend(apple):
+    from healthposters.posters import ordered
+    ids = [pid for pid, _ in ordered()]
+    assert ids[:9] == ["steps_by_country", "day_by_country", "steps_barcode", "travel_arcs", "sleep_by_country",
+                       "sleep_stages", "workouts", "fitness", "heart_clock"]
+    assert ids[-1] == "wrapped"
+    slugs = [s for s, _ in generate(apple, Options())]
+    assert slugs.index("steps-by-country") < slugs.index("fitness-line") and slugs[-1].startswith("wrapped")
+    cat = [c["id"] for c in catalogue(apple)]
+    assert cat == ids
+    on = render_one(apple, Options(), "fitness")[0][1]
+    off = render_one(apple, Options(params={"fitness": {"trend": "0"}}), "fitness")[0][1]
+    assert "3-month trend" in on and "Heading" in on and "stroke-dasharray=\"6 3\"" in on
+    assert "3-month trend" not in off and "Heading" not in off
