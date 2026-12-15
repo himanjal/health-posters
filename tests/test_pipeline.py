@@ -164,3 +164,12 @@ def test_web_app(apple, tmp_path, monkeypatch):
     assert r.status_code == 302
     assert b"New name" in c.get(f"/jobs/{jid}/poster/calendar.html").data
     assert c.post(f"/jobs/{jid}/delete").status_code == 302
+
+
+def test_old_pickles_still_load():
+    import pickle
+    from healthposters.model import HealthData
+    d = HealthData(source="apple")
+    del d.__dict__["hr_profile"], d.__dict__["hr_offset"]      # what an older version saved
+    d2 = pickle.loads(pickle.dumps(d))
+    assert d2.hr_profile.empty and generate(d2) == []

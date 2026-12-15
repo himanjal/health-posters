@@ -6,7 +6,7 @@ writing one loader, and adding a new poster means writing one module.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from datetime import datetime
 
 import numpy as np
@@ -65,6 +65,13 @@ class HealthData:
     hr_offset: pd.Series = field(default_factory=lambda: pd.Series(dtype=float))
     notes: list[str] = field(default_factory=list)  # caveats discovered while loading
     person: str = ""
+
+    def __setstate__(self, state):
+        """Load data saved by an older version: fill any fields it didn't have."""
+        self.__dict__.update(state)
+        for f in fields(self):
+            if f.name not in self.__dict__:
+                self.__dict__[f.name] = f.default_factory() if f.default_factory is not MISSING else f.default
 
     # ---------- convenience ----------
     def has(self, col: str, min_days: int = 30) -> bool:
