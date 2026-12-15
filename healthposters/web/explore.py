@@ -13,6 +13,7 @@ Filters and settings travel as query parameters: ``start``, ``end`` (ISO dates),
 """
 from __future__ import annotations
 
+from ..dates import when as fmt_when
 import os
 import pickle
 import shutil
@@ -95,7 +96,7 @@ def apply_filters(data, args):
             if a.month == 1 and a.day == 1 and b.month == 12 and b.day == 31 and a.year == b.year:
                 parts.append(str(a.year))
             else:
-                parts.append(f"{a:%-d %b %Y} – {b:%-d %b %Y}")
+                parts.append(f"{fmt_when(a, '%-d %b %Y')} – {fmt_when(b, '%-d %b %Y')}")
     if countries:
         names = [("Not recorded" if c == "??" else country_name(c)) for c in countries]
         parts.append(", ".join(names[:3]) + (f" +{len(names) - 3}" if len(names) > 3 else ""))
@@ -119,7 +120,7 @@ def _jsonable(spec, data, cls, opts):
 
 def day_detail(data, day: pd.Timestamp, opts: Options) -> dict:
     D = data.daily_plus()
-    out = {"date": f"{day:%Y-%m-%d}", "label": f"{day:%A %-d %B %Y}", "metrics": [], "workouts": [], "night": None,
+    out = {"date": f"{day:%Y-%m-%d}", "label": f"{fmt_when(day, '%A %-d %B %Y')}", "metrics": [], "workouts": [], "night": None,
            "hourly_steps": None, "heart": None, "place": None}
     if len(D):
         idx = D.index
@@ -157,7 +158,7 @@ def day_detail(data, day: pd.Timestamp, opts: Options) -> dict:
     if not data.workouts.empty:
         W = data.workouts[data.workouts.date == day]
         for _, w in W.iterrows():
-            out["workouts"].append({"type": w.type, "kind": w.kind, "start": f"{pd.Timestamp(w.start):%-I:%M%p}".lower(),
+            out["workouts"].append({"type": w.type, "kind": w.kind, "start": f"{fmt_when(pd.Timestamp(w.start), '%-I:%M%p')}".lower(),
                                     "duration": M._dur(w.duration_min) if pd.notna(w.duration_min) else "",
                                     "distance": f"{opts.dist(w.distance_km):.1f} {opts.dist_unit}" if pd.notna(w.distance_km) else "",
                                     "kcal": f"{w.kcal:,.0f} kcal" if pd.notna(w.kcal) else "",

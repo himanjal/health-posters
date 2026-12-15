@@ -1,6 +1,7 @@
 """The six core posters of version 1."""
 from __future__ import annotations
 
+from ..dates import when as fmt_when
 import math
 
 import numpy as np
@@ -52,7 +53,7 @@ class Calendar(Poster):
                     continue
                 k = int(np.searchsorted(STEP_BINS, v, side="right") - 1)
                 st = f' stroke="{INK}" stroke-width="1.4"' if d in outline else ""
-                g += f'<rect x="{xx:.1f}" y="{yy:.1f}" width="{cs:.1f}" height="{cs:.1f}" rx="2" fill="{STEP_SHADES[k]}"{st}{tip(f"{d:%a %-d %b %Y} | {v:,.0f} steps", day=d)}/>'
+                g += f'<rect x="{xx:.1f}" y="{yy:.1f}" width="{cs:.1f}" height="{cs:.1f}" rx="2" fill="{STEP_SHADES[k]}"{st}{tip(f"{fmt_when(d, '%a %-d %b %Y')} | {v:,.0f} steps", day=d)}/>'
             if i == 0:
                 for m, lab in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]):
                     d = pd.Timestamp(y, m + 1, 1); wk = (d.dayofyear - 1 + off) // 7
@@ -430,9 +431,9 @@ class LightPaintings(Poster):
             py = oy + TH / 2 - (la - (la.max() + la.min()) / 2) * sc
             d = "M" + " L".join(f"{a:.1f} {b:.1f}" for a, b in zip(px, py))
             out += (f'<path d="{d}" fill="none" stroke="{neon.get(t.kind, neon["other"])}" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" filter="url(#glow)"'
-                    + tip(f"{t.kind.title()} · {t.date:%a %-d %b %Y} | {opts.dist(t.distance_km):.1f} {opts.dist_unit}" + (f" · climbed {opts.height(t.ascent_m):,.0f} {opts.height_unit}" if np.isfinite(t.ascent_m) else ""), day=t.date) + "/>")
+                    + tip(f"{t.kind.title()} · {fmt_when(t.date, '%a %-d %b %Y')} | {opts.dist(t.distance_km):.1f} {opts.dist_unit}" + (f" · climbed {opts.height(t.ascent_m):,.0f} {opts.height_unit}" if np.isfinite(t.ascent_m) else ""), day=t.date) + "/>")
             if opts.interactive:
-                out += f'<rect x="{ox:.1f}" y="{oy:.1f}" width="{TW:.1f}" height="{TH:.1f}" fill="transparent"' + tip(f"{t.kind.title()} · {t.date:%a %-d %b %Y} | {opts.dist(t.distance_km):.1f} {opts.dist_unit}", day=t.date) + "/>"
+                out += f'<rect x="{ox:.1f}" y="{oy:.1f}" width="{TW:.1f}" height="{TH:.1f}" fill="transparent"' + tip(f"{t.kind.title()} · {fmt_when(t.date, '%a %-d %b %Y')} | {opts.dist(t.distance_km):.1f} {opts.dist_unit}", day=t.date) + "/>"
             out += f'<text x="{ox+TW/2:.1f}" y="{oy+TH+9:.1f}" text-anchor="middle" font-size="6.5" fill="{NSUB}">{t.date:%d %b %y} · {opts.dist(t.distance_km):.1f}{opts.dist_unit}</text>'
         kinds = sorted({t.kind for t in tr})
         leg = "".join(f'<span style="display:inline-flex;align-items:center;gap:6px"><i style="width:14px;height:3px;background:{neon.get(k, neon["other"])};display:inline-block"></i>{k.title()}</span>' for k in kinds)

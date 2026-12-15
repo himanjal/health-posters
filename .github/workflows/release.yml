@@ -1,11 +1,13 @@
 # Builds the double-click app for Mac (Apple Silicon) and Windows.
 #  - Push a tag like v0.2.0 to build both and publish them as a GitHub release.
-#  - Or run it by hand (Actions → Build the app → Run workflow) to just build them as downloadable artifacts.
+#  - Pull requests into main, or running it by hand (Actions → Build the app → Run workflow), just build and test them.
 name: Build the app
 
 on:
   push:
     tags: ["v*"]
+  pull_request:          # build and test both apps on every pull request (nothing is published)
+    branches: [main]
   workflow_dispatch:
 
 permissions:

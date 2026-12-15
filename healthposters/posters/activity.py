@@ -1,6 +1,7 @@
 """Activity: every workout as a star, closing the rings, personal bests, and what moves together."""
 from __future__ import annotations
 
+from ..dates import when as fmt_when
 import math
 
 import numpy as np
@@ -140,7 +141,7 @@ class Workouts(Poster):
         stars = ""
         for r in D.itertuples():
             c = KIND_COLORS.get(r.kind, KIND_COLORS["other"])
-            info = f"{r.type} · {r.start:%a %-d %b %Y, %-I:%M%p} | {_dur(r.duration_min)}"
+            info = f"{r.type} · {fmt_when(r.start, '%a %-d %b %Y, %-I:%M%p')} | {_dur(r.duration_min)}"
             if pd.notna(r.distance_km):
                 info += f" · {opts.dist(r.distance_km):.1f} {opts.dist_unit}"
             if pd.notna(r.kcal):
@@ -175,7 +176,7 @@ class Workouts(Poster):
                     g2 += f'<rect x="{x:.1f}" y="{SH - 2 - acc - hgt:.1f}" width="{bw:.2f}" height="{hgt:.1f}" fill="{KIND_COLORS.get(k)}"/>'
                     acc += hgt
                 if opts.interactive and acc:
-                    g2 += f'<rect x="{x:.1f}" y="0" width="{bw:.2f}" height="{SH}" fill="transparent"' + tip(f"Week of {d:%-d %b %Y} | {r.sum():.1f} hours") + "/>"
+                    g2 += f'<rect x="{x:.1f}" y="0" width="{bw:.2f}" height="{SH}" fill="transparent"' + tip(f"Week of {fmt_when(d, '%-d %b %Y')} | {r.sum():.1f} hours") + "/>"
             g2 += f'<text x="0" y="10" font-size="8.5" fill="{NSUB}">hours a week (most: {mxw:.1f})</text>'
         body = (sky + svg(SW, SH, g2, "Hours of workouts per week")
                 + f'<div style="display:flex;flex-direction:column;gap:5px">{rows}</div>')
@@ -249,7 +250,7 @@ class Rings(Poster):
                                   f'stroke-width="2.4" stroke-linecap="round"/>')
                     r = Rk.loc[d]
                     g += (f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{cell / 2:.1f}" fill="transparent"'
-                          + tip(f"{d:%a %-d %b %Y} | Move {r.move_kcal:,.0f}/{r.move_goal:,.0f} kcal | Exercise {r.exercise_min:.0f}/{r.exercise_goal:.0f} min | Stand {r.stand_h:.0f}/{r.stand_goal:.0f} h", day=d) + "/>")
+                          + tip(f"{fmt_when(d, '%a %-d %b %Y')} | Move {r.move_kcal:,.0f}/{r.move_goal:,.0f} kcal | Exercise {r.exercise_min:.0f}/{r.exercise_goal:.0f} min | Stand {r.stand_h:.0f}/{r.stand_goal:.0f} h", day=d) + "/>")
             oy += 12 * cell + 14
         grid = svg(736, oy, g, f"Activity rings for every day")
         Ry = R[R.index.year == year]
@@ -396,7 +397,7 @@ class Relations(Poster):
                 g += (f'<line x1="{sx0}" x2="{SW}" y1="{Y(t):.1f}" y2="{Y(t):.1f}" stroke="{LINE}" stroke-width="0.5"/>'
                       f'<text x="{sx0 - 6}" y="{Y(t) + 3:.1f}" text-anchor="end" font-size="8.5" fill="{SUB}">{M.fmt(y, t, opts) if mode == "raw" else f"{t:+.1f}"}</text>')
             g += "".join(f'<circle cx="{X(a):.1f}" cy="{Y(b):.1f}" r="2.2" fill="{INK}" fill-opacity="{0.18 if len(P) > 400 else 0.35}"'
-                         + (tip(f"{d:%-d %b %Y} | {METRICS[x][0]}: {a:.1f} | {METRICS[y][0]}: {b:.1f}", day=d) if opts.interactive else "") + "/>"
+                         + (tip(f"{fmt_when(d, '%-d %b %Y')} | {METRICS[x][0]}: {a:.1f} | {METRICS[y][0]}: {b:.1f}", day=d) if opts.interactive else "") + "/>"
                          for d, a, b in zip(P.index, P.x, P.y))
             if len(B):
                 band = " L".join(f"{X(r.x):.1f} {Y(r.hi):.1f}" for r in B.itertuples()) + " L" + " L".join(f"{X(r.x):.1f} {Y(r.lo):.1f}" for r in reversed(list(B.itertuples())))
