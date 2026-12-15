@@ -415,6 +415,128 @@ form.addEventListener('submit',e=>{
 {% if jobs %}<h2>Earlier exports</h2><ul class="clean">{% for jid,m in jobs %}<li><a href="/jobs/{{jid}}">{{ m.get('name','export') }}</a> · {{ m.get('status') }} · {{ (m.get('summary') or {}).get('first_day','') }} – {{ (m.get('summary') or {}).get('last_day','') }}</li>{% endfor %}</ul>{% endif %}
 <p class="muted">v{{version}}</p></div></body></html>"""
 
+LIGHTBOX = r"""
+<div id="lb" class="lb" role="dialog" aria-modal="true" aria-label="Poster viewer" hidden>
+<div class="lb-top">
+  <div class="lb-cap"><span id="lb-n"></span><b id="lb-t"></b></div>
+  <div class="lb-tools">
+    <button type="button" class="lb-b" id="lb-out" aria-label="Zoom out" title="Zoom out (−)">−</button>
+    <button type="button" class="lb-b lb-w" id="lb-fit" aria-label="Fit to screen" title="Fit (0)">Fit</button>
+    <button type="button" class="lb-b" id="lb-in" aria-label="Zoom in" title="Zoom in (+)">+</button>
+    <span class="lb-sep"></span>
+    <a class="lb-b lb-w" id="lb-pdf" download>PDF</a><a class="lb-b lb-w" id="lb-png" download>PNG</a>
+    <a class="lb-b" id="lb-open" target="_blank" aria-label="Open in a new tab" title="Open in a new tab">↗</a>
+    <span class="lb-sep"></span>
+    <button type="button" class="lb-b" id="lb-x" aria-label="Close" title="Close (Esc)">✕</button>
+  </div>
+</div>
+<button type="button" class="lb-nav lb-prev" id="lb-prev" aria-label="Previous poster" title="Previous (←)">‹</button>
+<button type="button" class="lb-nav lb-next" id="lb-next" aria-label="Next poster" title="Next (→)">›</button>
+<div class="lb-view" id="lb-view"><div class="lb-stage" id="lb-stage"><iframe id="lb-f" title="Poster" tabindex="-1"></iframe><div class="lb-shield" id="lb-shield"></div><div class="lb-spin" id="lb-spin"></div></div></div>
+<div class="lb-hint" id="lb-hint">Scroll or pinch to zoom · drag to move · ← → for more</div>
+</div>
+<style>
+.lb{position:fixed;inset:0;z-index:50;background:rgba(10,14,16,.78);backdrop-filter:blur(6px) saturate(.9);-webkit-backdrop-filter:blur(6px) saturate(.9);
+  opacity:0;transition:opacity .22s ease;font-family:inherit;color:#EEF0EA;user-select:none;-webkit-user-select:none}
+.lb.on{opacity:1}
+.lb-top{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:16px;padding:14px 18px;z-index:3;pointer-events:none}
+.lb-top>*{pointer-events:auto}
+.lb-cap{display:flex;gap:12px;align-items:baseline;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:auto;
+  padding:8px 16px;border-radius:18px;background:rgba(18,24,28,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.lb-cap span{font-size:12px;letter-spacing:.12em;opacity:.65;font-variant-numeric:tabular-nums}.lb-cap b{font-size:17px;font-weight:600}
+.lb-tools{display:flex;gap:6px;align-items:center}
+.lb-b{height:36px;min-width:36px;padding:0 10px;border-radius:18px;border:1px solid rgba(255,255,255,.14);background:rgba(18,24,28,.72);color:#EEF0EA;
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:inline-flex;align-items:center;justify-content:center;
+  font-family:inherit;font-size:15px;font-weight:600;line-height:1;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s;box-sizing:border-box;
+  box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.lb-b:hover{background:rgba(40,50,56,.9);border-color:rgba(255,255,255,.3)}.lb-b:focus-visible,.lb-nav:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.lb-w{font-size:13px;padding:0 13px}.lb-sep{width:6px}
+.lb-nav{position:absolute;top:50%;transform:translateY(-50%);z-index:3;width:52px;height:52px;border-radius:26px;border:1px solid rgba(255,255,255,.14);
+  background:rgba(18,24,28,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:#fff;font-size:30px;display:flex;align-items:center;justify-content:center;
+  padding:0 0 4px;cursor:pointer;transition:background .15s,transform .15s;box-shadow:0 6px 18px rgba(0,0,0,.3)}
+.lb-nav:hover{background:rgba(40,50,56,.9);transform:translateY(-50%) scale(1.06)}.lb-prev{left:18px}.lb-next{right:18px}
+.lb-view{position:absolute;inset:0;overflow:hidden;touch-action:none}
+.lb-stage{position:absolute;left:0;top:0;width:816px;height:1088px;transform-origin:0 0;border-radius:4px;
+  box-shadow:0 30px 80px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.06);background:#fff}
+.lb-stage.anim{transition:transform .22s cubic-bezier(.2,.7,.2,1),opacity .2s ease}
+.lb-stage iframe{width:816px;height:1088px;border:0;display:block;border-radius:4px;background:#fff}
+.lb-shield{position:absolute;inset:0;cursor:zoom-in}.lb-shield.zoomed{cursor:grab}.lb-shield.drag{cursor:grabbing}
+.lb-spin{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px;border-radius:50%;border:3px solid rgba(0,0,0,.12);border-top-color:rgba(0,0,0,.45);animation:lbs .8s linear infinite;display:none}
+.lb-stage.loading .lb-spin{display:block}@keyframes lbs{to{transform:rotate(360deg)}}
+.lb-hint{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);font-size:12px;padding:7px 14px;border-radius:16px;background:rgba(18,24,28,.8);
+  opacity:.8;transition:opacity .6s;pointer-events:none}.lb-hint.gone{opacity:0}
+@media (max-width:700px){.lb-nav{width:42px;height:42px;font-size:26px}.lb-prev{left:8px}.lb-next{right:8px}.lb-w{display:none}.lb-sep{display:none}}
+@media (prefers-reduced-motion:reduce){.lb,.lb-stage.anim{transition:none}}
+.thumb{cursor:zoom-in}
+</style>
+<script>{
+const thumbs=[...document.querySelectorAll('.thumb[data-poster]')];
+if(thumbs.length){
+const jid=location.pathname.split('/')[2], $=id=>document.getElementById(id);
+const lb=$('lb'),view=$('lb-view'),stage=$('lb-stage'),frame=$('lb-f'),shield=$('lb-shield'),hint=$('lb-hint');
+const W=816,H=1088,MAXZ=5;
+let i=0,s=1,tx=0,ty=0,fitS=1,opener=null,shown=false;
+const names=thumbs.map(t=>t.dataset.poster), title=n=>n.replace(/-/g,' ').replace(/^./,c=>c.toUpperCase());
+const pads=()=>innerWidth<700?{x:12,top:64,bot:16}:{x:90,top:70,bot:24};
+function fit(){const p=pads();fitS=Math.min((innerWidth-2*p.x)/W,(innerHeight-p.top-p.bot)/H);return fitS}
+function apply(anim){stage.classList.toggle('anim',!!anim);stage.style.transform=`translate(${tx}px,${ty}px) scale(${s})`;
+  shield.classList.toggle('zoomed',s>fitS*1.01)}
+function clamp(){const w=W*s,h=H*s,vw=innerWidth,vh=innerHeight,p=pads();
+  if(w<=vw-2*p.x)tx=(vw-w)/2;else tx=Math.min(p.x,Math.max(vw-p.x-w,tx));
+  if(h<=vh-p.top-p.bot)ty=p.top+(vh-p.top-p.bot-h)/2;else ty=Math.min(p.top,Math.max(vh-p.bot-h,ty))}
+function reset(anim){s=fit();clamp();apply(anim)}
+function zoomAt(f,cx,cy,anim){const ns=Math.max(fitS,Math.min(fitS*MAXZ,s*f));const k=ns/s;tx=cx-(cx-tx)*k;ty=cy-(cy-ty)*k;s=ns;clamp();apply(anim)}
+function show(n,dir){
+  i=(n+names.length)%names.length;const nm=names[i];
+  $('lb-n').textContent=`${i+1} / ${names.length}`;$('lb-t').textContent=title(nm);
+  $('lb-pdf').href=`/jobs/${jid}/file/${nm}.pdf`;$('lb-png').href=`/jobs/${jid}/file/${nm}.png?dpi=300`;$('lb-open').href=`/jobs/${jid}/poster/${nm}.html`;
+  stage.classList.add('loading');stage.style.opacity=0;
+  reset(false);
+  if(dir){tx+=dir*40;apply(false)}
+  frame.onload=()=>{stage.classList.remove('loading');requestAnimationFrame(()=>{stage.style.opacity=1;reset(true)})};
+  frame.src=`/jobs/${jid}/poster/${nm}.html`;
+  history.replaceState(null,'',`#poster=${encodeURIComponent(nm)}`)}
+function open(n,from){opener=from||null;lb.hidden=false;document.body.style.overflow='hidden';shown=true;
+  requestAnimationFrame(()=>lb.classList.add('on'));show(n,0);$('lb-x').focus();
+  hint.classList.remove('gone');clearTimeout(open.t);open.t=setTimeout(()=>hint.classList.add('gone'),2600)}
+function close(){if(!shown)return;shown=false;lb.classList.remove('on');document.body.style.overflow='';
+  history.replaceState(null,'',location.pathname+location.search);
+  setTimeout(()=>{lb.hidden=true;frame.src='about:blank'},220);if(opener)opener.focus()}
+thumbs.forEach((t,k)=>t.addEventListener('click',e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.button)return;e.preventDefault();open(k,t)}));
+$('lb-x').onclick=close;$('lb-prev').onclick=()=>show(i-1,-1);$('lb-next').onclick=()=>show(i+1,1);
+$('lb-in').onclick=()=>zoomAt(1.5,innerWidth/2,innerHeight/2,true);$('lb-out').onclick=()=>zoomAt(1/1.5,innerWidth/2,innerHeight/2,true);$('lb-fit').onclick=()=>reset(true);
+view.addEventListener('click',e=>{if(e.target===view)close()});
+addEventListener('resize',()=>{if(shown){const was=s<=fitS*1.01;fit();if(was)reset(false);else{clamp();apply(false)}}});
+addEventListener('keydown',e=>{if(!shown)return;
+  if(e.key==='Escape'){e.preventDefault();close()}
+  else if(e.key==='ArrowRight'){e.preventDefault();show(i+1,1)}else if(e.key==='ArrowLeft'){e.preventDefault();show(i-1,-1)}
+  else if(e.key==='+'||e.key==='='){zoomAt(1.5,innerWidth/2,innerHeight/2,true)}else if(e.key==='-'||e.key==='_'){zoomAt(1/1.5,innerWidth/2,innerHeight/2,true)}
+  else if(e.key==='0'){reset(true)}
+  else if(e.key==='Tab'){const f=[...lb.querySelectorAll('button,a[href]')].filter(x=>x.offsetParent);const a=f.indexOf(document.activeElement);
+    if(e.shiftKey&&a<=0){e.preventDefault();f[f.length-1].focus()}else if(!e.shiftKey&&a===f.length-1){e.preventDefault();f[0].focus()}}});
+view.addEventListener('wheel',e=>{if(!shown)return;e.preventDefault();zoomAt(Math.exp(-e.deltaY*(e.ctrlKey?0.01:0.0022)),e.clientX,e.clientY,false)},{passive:false});
+// pointers: drag to pan, pinch to zoom, swipe to change poster, double-click to zoom in and out
+const pts=new Map();let start=null,pinch=null,lastTap=0,moved=false;
+shield.addEventListener('pointerdown',e=>{shield.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});moved=false;
+  if(pts.size===1)start={x:e.clientX,y:e.clientY,tx,ty,t:Date.now()};
+  if(pts.size===2){const[a,b]=[...pts.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),s,cx:(a.x+b.x)/2,cy:(a.y+b.y)/2,tx,ty}}});
+shield.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pinch&&pts.size>=2){const[a,b]=[...pts.values()];const d=Math.hypot(a.x-b.x,a.y-b.y);const ns=Math.max(fitS,Math.min(fitS*MAXZ,pinch.s*d/pinch.d));
+    const k=ns/pinch.s;tx=pinch.cx-(pinch.cx-pinch.tx)*k;ty=pinch.cy-(pinch.cy-pinch.ty)*k;s=ns;clamp();apply(false);moved=true;return}
+  if(!start)return;const dx=e.clientX-start.x,dy=e.clientY-start.y;if(Math.abs(dx)+Math.abs(dy)>4)moved=true;
+  if(s>fitS*1.01){shield.classList.add('drag');tx=start.tx+dx;ty=start.ty+dy;clamp();apply(false)}
+  else{tx=start.tx+dx;apply(false)}});
+function up(e){pts.delete(e.pointerId);shield.classList.remove('drag');if(pts.size<2)pinch=null;
+  if(pts.size===0&&start){const dx=e.clientX-start.x,fast=Date.now()-start.t<600;
+    if(s<=fitS*1.01){if(Math.abs(dx)>70&&fast){show(i+(dx<0?1:-1),dx<0?1:-1)}else reset(true)}
+    if(!moved){const now=Date.now();if(now-lastTap<320){if(s>fitS*1.01)reset(true);else zoomAt(2.5,e.clientX,e.clientY,true);lastTap=0}else lastTap=now}
+    start=null}}
+shield.addEventListener('pointerup',up);shield.addEventListener('pointercancel',up);
+const h=decodeURIComponent((location.hash.match(/poster=([^&]+)/)||[])[1]||'');if(h&&names.includes(h))open(names.indexOf(h),thumbs[names.indexOf(h)]);
+}}</script>
+"""
+
+
 JOB = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your posters</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet"><style>""" + BASE_CSS + """</style></head><body><div class="w">
 <p><a href="/">← All exports</a></p><h1>{{ m.get('name','Your export') }}</h1>
@@ -431,7 +553,7 @@ JOB = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="
 <div style="flex:1;min-width:260px"><b style="font-size:20px">Explore your data</b><br><span style="opacity:.8">Every poster as a live dashboard: filter by dates, places and weekdays, tune each view, hover for details and click any day to see everything recorded on it.</span></div>
 <a class="btn acc" href="/jobs/{{jid}}/explore">Open the dashboard →</a></div>
 <div class="row" style="margin-bottom:18px"><a class="btn alt" href="/jobs/{{jid}}/all.zip?dpi=150">Download all (PDF + PNG)</a><a class="btn alt" href="/jobs/{{jid}}/all.zip?dpi=300">Download all, print quality (300 DPI)</a></div>
-<div class="grid">{% for p in m.posters %}<div class="tile"><a class="thumb" href="/jobs/{{jid}}/poster/{{p}}.html" target="_blank" aria-label="Open {{p}} full size"><iframe src="/jobs/{{jid}}/poster/{{p}}.html" title="{{p}}" loading="lazy" tabindex="-1"></iframe></a>
+<div class="grid">{% for p in m.posters %}<div class="tile"><a class="thumb" href="/jobs/{{jid}}/poster/{{p}}.html" target="_blank" data-poster="{{p}}" data-i="{{loop.index0}}" aria-label="View {{ p.replace('-',' ') }}"><iframe src="/jobs/{{jid}}/poster/{{p}}.html" title="{{p}}" loading="lazy" tabindex="-1"></iframe></a>
 <div class="row"><b style="flex:1">{{ p.replace('-',' ')|capitalize }}</b><a class="btn alt" href="/jobs/{{jid}}/file/{{p}}.pdf">PDF</a><a class="btn alt" href="/jobs/{{jid}}/file/{{p}}.png?dpi=300">PNG</a></div></div>{% endfor %}</div>
 {% set skipped = m.catalogue|selectattr('available','equalto',false)|list %}
 {% if skipped %}<h2>Not made from this export</h2><ul class="clean">{% for c in skipped %}<li><b>{{ c.title }}</b>: {{ c.reason }}</li>{% endfor %}</ul>{% endif %}
@@ -457,6 +579,7 @@ JOB = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="
 {% endif %}
 <form method="post" action="/jobs/{{jid}}/delete" style="margin-top:28px"><button class="btn alt" type="submit">Delete this export and its posters</button></form>
 <script>{const fit=()=>document.querySelectorAll('.thumb').forEach(t=>{const f=t.querySelector('iframe');if(f)f.style.transform='scale('+(t.clientWidth/816)+')'});addEventListener('resize',fit);fit()}</script>
+""" + LIGHTBOX + """
 </div></body></html>"""
 
 
