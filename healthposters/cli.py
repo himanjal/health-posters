@@ -22,10 +22,21 @@ def main(argv=None):
     b.add_argument("--home", default=None, help="ISO country code to fill days with no location, e.g. US")
     b.add_argument("--trip", action="append", default=[], help="start,end,CC  (repeatable)")
     b.add_argument("--chapter", action="append", default=[], help="name,start,end  (repeatable)")
+    b.add_argument("--timeline", default=None, help="Google Maps Timeline export (Timeline.json or Takeout zip) for extra locations")
     b.add_argument("--event", action="append", default=[], help="date,label to mark on timelines  (repeatable)")
     b.add_argument("--only", default="", help="comma list of poster ids")
     b.add_argument("--combined", action="store_true", help="also write all posters into one PDF")
+    dg = sub.add_parser("diagnose", help="Show what the export contains on days with no location (counts only, no health values)")
+    dg.add_argument("export")
+    dg.add_argument("--home", default=None, help="home country code, as set in the app")
+    dg.add_argument("--trip", action="append", default=[], help="start,end,CC already added (repeatable)")
+    dg.add_argument("--range", default=None, help="only this stretch: START,END")
     a = ap.parse_args(argv)
+    if a.cmd == "diagnose":
+        from .diagnose import diagnose
+        split = lambda xs: [tuple(p.strip() for p in x.split(",")) for x in xs]
+        diagnose(a.export, a.home, split(a.trip), only=tuple(a.range.split(",")) if a.range else None)
+        return
 
     if a.cmd == "serve":
         from .web.app import main as serve
@@ -41,7 +52,12 @@ def main(argv=None):
     data = load(a.export, progress=progress)
     sys.stderr.write("\n")
     split = lambda xs: [tuple(p.strip() for p in x.split(",")) for x in xs]
-    data = data.with_places(a.home, split(a.trip))
+    extra = None
+    if a.timeline:
+        from .loaders.timeline import load_timeline
+        extra = load_timeline(a.timeline)
+        print(f"Google Timeline: {len(extra)} days with a location")
+    data = data.with_places(a.home, split(a.trip), extra)
     for c in catalogue(data):
         print(("✓ " if c["available"] else "– ") + c["title"] + ("" if c["available"] else f"  ({c['reason']})"))
     opts = Options(units=a.units, person=a.name, chapters=split(a.chapter), events=[tuple(x.split(',', 1)) for x in a.event])

@@ -16,6 +16,8 @@ import traceback
 import uuid
 import zipfile
 
+import pandas as pd
+
 from flask import Flask, Response, abort, jsonify, redirect, render_template_string, request, send_file, url_for
 
 from .. import __version__
@@ -78,7 +80,11 @@ def _build(jid):
     with open(os.path.join(d, "data.pkl"), "rb") as f:
         data = pickle.load(f)
     o = _meta(jid)["options"]
-    data = data.with_places(o.get("home"), o.get("overrides"))
+    extra = None
+    tl = os.path.join(d, "timeline.pkl")
+    if os.path.exists(tl):
+        extra = pd.read_pickle(tl)
+    data = data.with_places(o.get("home"), o.get("overrides"), extra)
     opts = Options(units=o.get("units", "imperial"), person=o.get("person", ""), chapters=o.get("chapters", []),
                    events=[tuple(e) for e in o.get("events", [])])
     pages = generate(data, opts)
@@ -159,6 +165,26 @@ def create_app() -> Flask:
             _build(jid)
         except Exception as e:
             _save_meta(jid, status="error", message=f"{type(e).__name__}: {e}", trace=traceback.format_exc())
+        return redirect(url_for("job", jid=jid))
+
+    @app.post("/jobs/<jid>/timeline")
+    def timeline(jid):
+        from ..loaders.timeline import load_timeline
+        d = _job_dir(jid)
+        f = request.files.get("timeline")
+        if not f or not f.filename:
+            return redirect(url_for("job", jid=jid))
+        p = os.path.join(d, "timeline" + os.path.splitext(f.filename)[1].lower())
+        f.save(p)
+        try:
+            tl = load_timeline(p)
+            tl.to_pickle(os.path.join(d, "timeline.pkl"))
+            _save_meta(jid, timeline_days=len(tl), timeline_error=None)
+            _build(jid)
+        except Exception as e:
+            _save_meta(jid, timeline_error=f"{e}")
+        finally:
+            os.remove(p)
         return redirect(url_for("job", jid=jid))
 
     @app.get("/jobs/<jid>/poster/<slug>.html")
@@ -301,6 +327,13 @@ JOB = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="
 <td style="padding:6px 8px">{% if not g.filled_as %}Not recorded{% elif g.basis == 'home' %}{{ country_name(g.filled_as) }} (home){% else %}{{ country_name(g.filled_as) }} (same on both sides){% endif %}</td>
 <td style="padding:6px 8px"><code>{{ g.start }}, {{ g.end }}, ??</code></td></tr>{% endfor %}</tbody></table></div>
 {% if m.gaps|length > 60 %}<p class="muted">Showing the 60 most recent of {{ m.gaps|length }}.</p>{% endif %}{% endif %}
+<h2>Fill gaps from Google Maps Timeline</h2>
+<form class="card" method="post" action="/jobs/{{jid}}/timeline" enctype="multipart/form-data">
+<p class="muted" style="margin-top:0">Health exports don’t keep a location history; Google Maps does, if Timeline was on. On your phone: Google Maps → your picture → Your Timeline → ⋮ → Export Timeline data. Or use Google Takeout → Location History. Only days your export can’t place are filled.</p>
+{% if m.timeline_days %}<p><b>Using Google Timeline:</b> {{ m.timeline_days }} days with a location.</p>{% endif %}
+{% if m.timeline_error %}<p class="warn">{{ m.timeline_error }}</p>{% endif %}
+<label for="timeline">Timeline.json, or the Takeout zip</label><input type="file" id="timeline" name="timeline" accept=".json,.zip">
+<p><button type="submit">Add locations</button></p></form>
 {% if s.notes %}<h2>Notes about your data</h2><ul class="clean">{% for n in s.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
 <h2>Change options</h2><form class="card" method="post" action="/jobs/{{jid}}/options">{% set o = m.options %}""" + OPTIONS_FORM + """<p><button type="submit">Redraw posters</button></p></form>
 {% endif %}

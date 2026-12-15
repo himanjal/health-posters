@@ -92,3 +92,24 @@ def garmin_zip(path, days=420, seed=2):
         z.writestr("DI_CONNECT/DI-Connect-Metrics/MetricsMaxMetData_20240301_20250425_123.json", json.dumps(vo2))
         z.writestr("DI_CONNECT/DI-Connect-Fitness/test_0_summarizedActivities.json", json.dumps([{"summarizedActivitiesExport": acts}]))
     return path
+
+
+def timeline_json(path):
+    """Google Maps phone export covering a trip the health export missed."""
+    segs = []
+    for i in range(14):
+        d = date(2024, 4, 10 + i)
+        segs.append({"startTime": f"{d.isoformat()}T09:00:00.000+09:00", "endTime": f"{d.isoformat()}T18:00:00.000+09:00",
+                     "startTimeTimezoneUtcOffsetMinutes": 540,
+                     "visit": {"topCandidate": {"placeLocation": {"latLng": "35.68°, 139.69°"}}}})
+    with open(path, "w") as fh:
+        json.dump({"semanticSegments": segs}, fh)
+    return path
+
+
+def takeout_semantic(path):
+    obj = {"timelineObjects": [{"placeVisit": {"location": {"latitudeE7": 356800000, "longitudeE7": 1396900000},
+                                                "duration": {"startTimestamp": "2024-04-12T00:00:00Z"}}}]}
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("Takeout/Location History/Semantic Location History/2024/2024_APRIL.json", json.dumps(obj))
+    return path

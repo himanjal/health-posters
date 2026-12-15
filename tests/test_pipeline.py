@@ -22,7 +22,7 @@ class _FakeRG:
     @staticmethod
     def search(points, mode=1, verbose=False):
         def cc(lat, lon):
-            return "US" if lon < -60 else ("IT" if lon < 30 else "NP")
+            return "US" if lon < -60 else ("IT" if lon < 30 else ("JP" if lon > 130 else "NP"))
         return [{"cc": cc(a, b)} for a, b in points]
 
 
@@ -218,3 +218,26 @@ def test_place_gaps_lists_home_filled_stretches():
 def test_events_are_labelled(apple):
     pages = generate(load(apple), Options(events=[("2024-03-01", "Started new job")]), ["steps_barcode"])
     assert "Started new job" in pages[0][1] and "steps" in pages[0][1]
+
+
+def test_google_timeline_fills_missing_trip(apple, tmp_path):
+    from healthposters.loaders.timeline import load_timeline
+    from .fixtures import takeout_semantic, timeline_json
+    tl = load_timeline(timeline_json(str(tmp_path / "Timeline.json")))
+    assert len(tl) == 14 and set(tl.country) == {"JP"} and set(tl.utc_offset) == {9.0}
+    assert len(load_timeline(takeout_semantic(str(tmp_path / "takeout.zip")))) == 1
+    from healthposters.model import HealthData
+    days = pd.date_range("2024-03-01", "2024-05-31")
+    pl = pd.DataFrame({"country": "US", "tz": None, "how": "sleep"}, index=list(pd.date_range("2024-03-01", "2024-04-09")) + list(pd.date_range("2024-05-01", "2024-05-31")))
+    d = HealthData(source="apple", daily=pd.DataFrame({"steps": 1000.0}, index=days), places=pl)
+    tl2 = pd.concat([tl, pd.DataFrame({"country": ["JP"], "utc_offset": [9.0], "tz": [None], "how": ["Google Timeline"]}, index=[pd.Timestamp("2024-03-05")])])
+    after = d.with_places(None, [], tl2).country_by_day()
+    assert after["2024-04-15"] == "JP"          # trip the export missed
+    assert after["2024-03-05"] == "US"          # never overrides a recorded day
+
+
+def test_diagnose_runs(apple, capsys):
+    from healthposters.diagnose import diagnose
+    diagnose(apple, home="US")
+    out = capsys.readouterr().out
+    assert "stretches without a recorded location" in out

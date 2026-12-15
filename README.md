@@ -81,6 +81,15 @@ healthposters build export.zip -o posters --name Alex --home US \
   --formats html,pdf,png --dpi 300 --combined
 ```
 
+### Find out why days have no location
+
+```bash
+healthposters diagnose export.zip --home GB            # every gap
+healthposters diagnose export.zip --range 2025-06-05,2025-06-24
+```
+
+For each stretch without a location it prints which records exist on those days: sleep records by night (and whether they carry a time zone), workouts and GPS routes, the apps and devices that wrote data, and every metadata key. Counts and names only, never health values, so the output is safe to share.
+
 ### As a library
 
 ```python
@@ -107,6 +116,8 @@ write(pages, "posters", formats=("pdf", "png"), dpi=300)
   | Watch clock (local vs GMT time on daily summaries, sleep and activities): fills a gap between two countries when the day's UTC offset matches only one of them | – | ✓ |
   | Gap between two days in the same country: that country | ✓ | ✓ |
   | Home country and hand-added trips (your settings) | ✓ | ✓ |
+
+  You can also add **Google Maps Timeline** (results page → “Fill gaps from Google Maps Timeline”, or `--timeline` on the command line). It reads the phone export (`Timeline.json`) and Google Takeout (`Semantic Location History`, `Records.json`), and fills only days the health export can’t place.
 
   Not usable: weather on workouts (temperature and humidity, no place), ECG files and record timestamps (Apple writes every time in the time zone of the phone that made the export), and heart-rate rhythm (tested: guessing the time zone from the night-time low was right only a third of the time, so it isn't used). Countries that share a time zone with a neighbour (Kosovo uses Serbia's) show as the neighbour; fix those with a trip. The web page lists how many days each source placed and the share of days known per year.
 - **Home country** fills days with no location that are probably at home: before your first or after your last recorded place, gaps of three weeks or more, and gaps next to a home day. A short gap between two foreign places (often a trek with the watch charging overnight) stays unknown; add it as a trip if you know it.

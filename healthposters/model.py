@@ -143,13 +143,18 @@ class HealthData:
         self.places = self.places.sort_index()
         return filled
 
-    def with_places(self, home: str | None = None, overrides: list[tuple[str, str, str]] | None = None) -> "HealthData":
+    def with_places(self, home: str | None = None, overrides: list[tuple[str, str, str]] | None = None,
+                    extra: "pd.DataFrame | None" = None) -> "HealthData":
         """Copy with locations you supply: ``overrides`` are (start, end, ISO2)
         date ranges that win over recorded places; ``home`` fills days with no
         location that are probably at home (see below)."""
         import copy
         out = copy.copy(self)
         pl = self.places.copy() if not self.places.empty else pd.DataFrame(columns=["country", "tz", "how"])
+        if extra is not None and not extra.empty:
+            # another location source (e.g. Google Timeline) fills days the export can't place
+            add = extra[~extra.index.isin(pl.index)][["country", "tz", "how"]]
+            pl = pd.concat([pl, add]).sort_index()
         for a, b, cc in overrides or []:
             for d in pd.date_range(a, b):
                 pl.loc[d, ["country", "tz", "how"]] = [cc.upper(), None, "set by you"]
