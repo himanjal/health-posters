@@ -94,8 +94,19 @@ write(pages, "posters", formats=("pdf", "png"), dpi=300)
 ## How the numbers are worked out
 
 - **Steps (Apple):** the Watch and iPhone both count steps. Adding them double-counts, so each day uses the larger of the per-device totals.
-- **Locations (Apple):** each night of sleep stores the phone's time zone; the time zone gives the country. A gap between two nights in the same country is filled with that country. Countries that share a time zone with a neighbour (Kosovo uses Serbia's, for example) show as the neighbour; fix those with a hand-added trip.
-- **Locations (Garmin):** Garmin doesn't store a time zone per night, so countries come from where activities started (needs the `geo` extra). Days between activities are filled only when both sides agree.
+- **Locations.** Neither Apple nor Garmin keeps a location history, so every clue in the export is used, strongest first:
+
+  | Source | Apple | Garmin |
+  |---|---|---|
+  | Time zone saved with each night of sleep | ✓ | – |
+  | Time zone saved with each workout, or any other record that carries one | ✓ | – |
+  | GPS: start of each workout route or .fit track (offline, needs the `geo` extra) | ✓ | ✓ |
+  | Start coordinates of each activity | – | ✓ |
+  | Watch clock (local vs GMT time on daily summaries, sleep and activities): fills a gap between two countries when the day's UTC offset matches only one of them | – | ✓ |
+  | Gap between two days in the same country: that country | ✓ | ✓ |
+  | Home country and hand-added trips (your settings) | ✓ | ✓ |
+
+  Not usable: weather on workouts (temperature and humidity, no place), ECG files and record timestamps (Apple writes every time in the time zone of the phone that made the export), and heart-rate rhythm (tested: guessing the time zone from the night-time low was right only a third of the time, so it isn't used). Countries that share a time zone with a neighbour (Kosovo uses Serbia's) show as the neighbour; fix those with a trip. The web page lists how many days each source placed and the share of days known per year.
 - **Home country** fills days with no location that are probably at home: before your first or after your last recorded place, gaps of three weeks or more, and gaps next to a home day. A short gap between two foreign places (often a trek with the watch charging overnight) stays unknown; add it as a trip if you know it.
 - **Sleep:** asleep time per night as detected by the watch; nights with under 2 hours are dropped (the watch was probably charging).
 - **Climbing and highest point:** from GPS altitude of recorded activities, smoothed; GPS altitude can be off by a few hundred feet.

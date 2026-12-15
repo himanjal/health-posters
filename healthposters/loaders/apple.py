@@ -256,8 +256,9 @@ def _coverage_notes(data):
     if data.tracks and not have_geocoder():
         notes.append("GPS routes weren't used for locations: install the optional reverse_geocoder package (pip install 'healthposters[geo]').")
     if known.mean() < 0.7:
-        notes.append("Apple Health only records where you were through the time zone of nights the watch tracked sleep, and GPS workouts. "
-                     "Days with neither show as “Not recorded”: set a home country and add trips to fill them.")
+        src = ("Apple Health only records where you were through time zones saved with sleep and workouts, and GPS routes."
+               if data.source == "apple" else "Garmin records where you were only through activity locations, GPS tracks and the watch’s clock.")
+        notes.append(src + " Days with none of these show as “Not recorded”: set a home country and add trips to fill them.")
     return notes
 
 

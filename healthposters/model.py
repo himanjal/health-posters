@@ -63,6 +63,9 @@ class HealthData:
     # plus ``hr_offset``: the UTC offset (hours) the device recorded on each date.
     hr_profile: pd.DataFrame = field(default_factory=pd.DataFrame)
     hr_offset: pd.Series = field(default_factory=lambda: pd.Series(dtype=float))
+    # UTC offset (hours) the device was in on each date, when the export says so
+    # independently of location (Garmin local-vs-GMT timestamps). Used to fill gaps.
+    utc_offset: pd.Series = field(default_factory=lambda: pd.Series(dtype=float))
     notes: list[str] = field(default_factory=list)  # caveats discovered while loading
     person: str = ""
 
@@ -97,6 +100,48 @@ class HealthData:
         f, b = c.ffill(), c.bfill()
         filled = c.where(c.notna(), f.where(f == b))
         return filled.reindex(dates)
+
+    def fill_by_offset(self) -> int:
+        """Fill unknown days between two recorded countries using ``utc_offset``:
+        a day whose clock matches the country before (and not the one after) is
+        put there, and vice versa. Returns how many days were filled."""
+        from zoneinfo import ZoneInfo
+        from .geo import _tables
+        if self.places.empty or self.utc_offset.empty or not len(self.daily):
+            return 0
+        zones = {}
+        for cc, tz, *_ in _tables()[2]:
+            zones.setdefault(cc, []).append(tz)
+
+        def offs(cc, day):
+            out = set()
+            for tz in zones.get(cc, []):
+                try:
+                    out.add(ZoneInfo(tz).utcoffset((day + pd.Timedelta(hours=12)).to_pydatetime()).total_seconds() / 3600)
+                except Exception:
+                    pass
+            return out
+        known = self.country_by_day()
+        miss = known.isna()
+        run_id = (miss != miss.shift()).cumsum()
+        filled = 0
+        for _, idx in known[miss].groupby(run_id[miss]).groups.items():
+            a, b = idx.min(), idx.max()
+            before = known[:a - pd.Timedelta(days=1)].dropna()
+            after = known[b + pd.Timedelta(days=1):].dropna()
+            if not len(before) or not len(after):
+                continue
+            pa, pb = before.iat[-1], after.iat[0]
+            for d in idx:
+                o = self.utc_offset.get(d)
+                if o is None or pd.isna(o):
+                    continue
+                ia = any(abs(o - x) < 0.26 for x in offs(pa, d)); ib = any(abs(o - x) < 0.26 for x in offs(pb, d))
+                if ia != ib:
+                    self.places.loc[d, ["country", "tz", "how"]] = [pa if ia else pb, None, "clock matched neighbouring country"]
+                    filled += 1
+        self.places = self.places.sort_index()
+        return filled
 
     def with_places(self, home: str | None = None, overrides: list[tuple[str, str, str]] | None = None) -> "HealthData":
         """Copy with locations you supply: ``overrides`` are (start, end, ISO2)

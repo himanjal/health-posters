@@ -1,6 +1,8 @@
 import os
 import time
 
+import pandas as pd
+
 import pytest
 
 from healthposters.loaders import detect, load
@@ -183,3 +185,14 @@ def test_apple_gps_routes_add_places(tmp_path):
     assert len(gps) == 6 and set(gps.country) == {"US", "IT"}
     assert not set(gps.index) & set(d.nights.index)
     assert any("Location known for" in n for n in d.notes)
+
+
+def test_garmin_offsets_fill_gaps(garmin):
+    d = load(garmin)
+    assert d.utc_offset.notna().sum() == 420 and set(d.utc_offset.unique()) == {-7, 1, 5.75}
+    # days between the last US activity and the first Italy one are split by the watch's clock
+    clock = d.places[d.places["how"].str.startswith("clock")]
+    assert len(clock) > 5
+    c = d.country_by_day()
+    for day, cc in clock["country"].items():
+        assert (cc == "US") == (d.utc_offset[day] == -7)

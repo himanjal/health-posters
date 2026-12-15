@@ -5,7 +5,7 @@ import json
 import math
 import random
 import zipfile
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 
 def _gpx(lat0, lon0, start: datetime, n=200):
@@ -67,7 +67,10 @@ def garmin_zip(path, days=420, seed=2):
     uds, sleep, acts, vo2 = [], [], [], []
     for i in range(days):
         d = start + timedelta(days=i)
-        uds.append({"calendarDate": d.isoformat(), "totalSteps": rnd.randint(3000, 18000), "totalDistanceMeters": rnd.randint(2000, 12000),
+        off = (-7, 1, 5.75)[(i // 120) % 3]
+        t0 = datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
+        uds.append({"calendarDate": d.isoformat(), "wellnessStartTimeLocal": int(t0.timestamp() * 1000),
+                    "wellnessStartTimeGmt": int((t0 - timedelta(hours=off)).timestamp() * 1000), "totalSteps": rnd.randint(3000, 18000), "totalDistanceMeters": rnd.randint(2000, 12000),
                     "floorsAscendedInMeters": rnd.uniform(0, 40), "restingHeartRate": 55 + rnd.randint(-4, 4), "activeKilocalories": rnd.randint(200, 900)})
         st = datetime(d.year, d.month, d.day, 23, 15)
         sleep.append({"calendarDate": (d + timedelta(days=1)).isoformat(), "sleepStartTimestampGMT": int(st.timestamp() * 1000),

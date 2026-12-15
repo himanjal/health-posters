@@ -96,6 +96,14 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     # ----- daily summaries -----
     progress("Reading daily summaries", 0.1)
     rows = {}
+    offsets = {}
+
+    def note_offset(day, local, gmt):
+        lt, gt = _ms_to_dt(local), _ms_to_dt(gmt)
+        if lt and gt:
+            o = round((lt.replace(tzinfo=None) - gt.replace(tzinfo=None)).total_seconds() / 900) / 4
+            if -12 <= o <= 14:
+                offsets.setdefault(str(day)[:10], []).append(o)
     for name in F.match("UDSFile"):
         for r in _flatten(F.json(name) or []):
             day = _get(r, "calendarDate", "summaryDate")
@@ -104,6 +112,7 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
             if not day:
                 continue
             day = str(day)[:10]
+            note_offset(day, _get(r, "wellnessStartTimeLocal", "startTimeLocal"), _get(r, "wellnessStartTimeGmt", "startTimeGmt"))
             row = rows.setdefault(day, {})
             steps = _get(r, "totalSteps", "steps")
             if steps is not None: row["steps"] = float(steps)
@@ -140,6 +149,8 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     nights = []
     for name in F.match("sleepData"):
         for r in _flatten(F.json(name) or []):
+            if _get(r, "sleepStartTimestampLocal") is not None and _get(r, "calendarDate"):
+                note_offset(_get(r, "calendarDate"), _get(r, "sleepStartTimestampLocal"), _get(r, "sleepStartTimestampGMT"))
             st = _ms_to_dt(_get(r, "sleepStartTimestampLocal", "sleepStartTimestampGMT"))
             en = _ms_to_dt(_get(r, "sleepEndTimestampLocal", "sleepEndTimestampGMT"))
             secs = sum(float(_get(r, k, default=0) or 0) for k in ("deepSleepSeconds", "lightSleepSeconds", "remSleepSeconds"))
@@ -162,6 +173,8 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
             st = _ms_to_dt(_get(r, "startTimeLocal", "beginTimestamp", "startTimeGmt"))
             if not st:
                 continue
+            if _get(r, "startTimeGmt") is not None and _get(r, "startTimeLocal") is not None:
+                note_offset(st.date().isoformat(), _get(r, "startTimeLocal"), _get(r, "startTimeGmt"))
             dist = _get(r, "distance", default=np.nan)
             # Garmin's summarized export stores distance and elevation in centimetres.
             acts.append({"date": pd.Timestamp(st.replace(tzinfo=None)).normalize(), "start": st,
@@ -189,6 +202,20 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     data.tracks = _fit_tracks(F, acts)
     if not data.tracks:
         data.notes.append("No GPS tracks read. Install the optional `fitparse` package to read Garmin .fit files.")
+    elif have_geocoder():
+        pl = data.places if not data.places.empty else pd.DataFrame(columns=["country", "tz", "how"])
+        todo = [t for t in data.tracks if t.date not in pl.index]
+        for t, cc in zip(todo, latlon_countries([(float(t.lat[0]), float(t.lon[0])) for t in todo])):
+            if cc and t.date not in pl.index:
+                pl.loc[t.date, ["country", "tz", "how"]] = [cc, None, "GPS track"]
+        data.places = pl.sort_index()
+    if offsets:
+        data.utc_offset = pd.Series({pd.Timestamp(k): max(set(v), key=v.count) for k, v in offsets.items()}).sort_index()
+        n = data.fill_by_offset()
+        if n:
+            data.notes.append(f"{n} days between trips were placed because the watch’s clock matched the country before or after.")
+    from .apple import _coverage_notes
+    data.notes += [x for x in _coverage_notes(data) if "reverse_geocoder" not in x]
     progress("Done", 1.0)
     return data
 
