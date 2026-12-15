@@ -17,21 +17,6 @@ def apple(tmp_path_factory):
     return apple_zip(str(tmp_path_factory.mktemp("a") / "export.zip"))
 
 
-class _FakeRG:
-    """Stand-in for reverse_geocoder in tests (no network or dataset needed)."""
-    @staticmethod
-    def search(points, mode=1, verbose=False):
-        def cc(lat, lon):
-            return "US" if lon < -60 else ("IT" if lon < 30 else ("JP" if lon > 130 else "NP"))
-        return [{"cc": cc(a, b)} for a, b in points]
-
-
-@pytest.fixture(autouse=True)
-def fake_geocoder(monkeypatch):
-    import sys
-    monkeypatch.setitem(sys.modules, "reverse_geocoder", _FakeRG)
-
-
 @pytest.fixture(scope="module")
 def garmin(tmp_path_factory):
     return garmin_zip(str(tmp_path_factory.mktemp("g") / "garmin.zip"))
@@ -68,11 +53,16 @@ def test_garmin_loader(garmin):
     assert set(d.places.country) == {"US", "IT", "NP"}   # from activity coordinates
 
 
-def test_garmin_without_geocoder(garmin, monkeypatch):
-    import sys
-    monkeypatch.setitem(sys.modules, "reverse_geocoder", None)
+def test_bundled_borders():
+    from healthposters.geo import latlon_countries
+    # near borders and coasts, where nearest-city lookups go wrong
+    pts = [(47.61, -122.33), (49.28, -123.12), (27.72, 85.32), (28.61, 77.21), (45.98, 7.66), (40.70, -74.02), (0.0, 0.0)]
+    assert latlon_countries(pts) == ["US", "CA", "NP", "IN", "CH", "US", None]
+
+
+def test_hand_added_places(garmin):
     d = load(garmin)
-    assert d.places.empty and any("reverse_geocoder" in n for n in d.notes)
+    d.places = d.places.iloc[0:0]
     # a home country plus a hand-added trip still gives a steps-by-country poster
     assert generate(d.with_places("US", [("2024-06-01", "2024-06-20", "IT")]), Options(), ["steps_by_country"])
 
@@ -187,7 +177,7 @@ def test_apple_gps_routes_add_places(tmp_path):
     from .fixtures import apple_zip
     d = load(apple_zip(str(tmp_path / "e.zip"), days=60))
     gps = d.places[d.places["how"] == "GPS route"]
-    # routes after the last tracked night become places, via the (fake) geocoder
+    # routes after the last tracked night become places, via the bundled borders
     assert len(gps) == 6 and set(gps.country) == {"US", "IT"}
     assert not set(gps.index) & set(d.nights.index)
     assert any("Location known for" in n for n in d.notes)

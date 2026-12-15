@@ -9,7 +9,7 @@ reads any of Google's formats and returns one country per day:
 * Google Takeout: ``Semantic Location History/YYYY/YYYY_MONTH.json``
   (``timelineObjects``) and ``Records.json`` (``locations``), zipped or not.
 
-Coordinates become countries offline with the optional ``reverse_geocoder`` package.
+Coordinates become countries offline from bundled country borders.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from ..geo import have_geocoder, latlon_countries
+from ..geo import latlon_countries
 
 _NUM = re.compile(r"-?\d+(?:\.\d+)?")
 
@@ -147,8 +147,6 @@ def _json_blobs(path):
 
 def load_timeline(path) -> pd.DataFrame:
     """One row per day: country (ISO2), utc_offset (hours, if known), how."""
-    if not have_geocoder():
-        raise RuntimeError("Reading Google Timeline needs the reverse_geocoder package: pip install 'healthposters[geo]'")
     pts = []
     for _, blob in _json_blobs(path):
         try:

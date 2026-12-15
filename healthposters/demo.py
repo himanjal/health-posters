@@ -121,6 +121,9 @@ def make_demo(path: str, seed: int = 7) -> str:
         recs.append(f'<Record type="HKQuantityTypeIdentifierAppleExerciseTime" sourceName="{W}" unit="min" startDate="{_ts(ldt(18))}" endDate="{_ts(ldt(19))}" value="{ex:.0f}"/>')
         recs.append(f'<Record type="HKQuantityTypeIdentifierTimeInDaylight" sourceName="{W}" unit="min" startDate="{_ts(ldt(12))}" endDate="{_ts(ldt(13))}" value="{max(5, rnd.gauss(55 + 35 * season + (90 if travel else 0), 25)):.0f}"/>')
         stand = max(4, min(16, round(rnd.gauss(11 + (1 if travel else 0), 1.8))))
+        for h in range(7, 23):   # stand hours start on the local hour
+            v = "Stood" if rnd.random() < stand / 16 else "Idle"
+            recs.append(f'<Record type="HKCategoryTypeIdentifierAppleStandHour" sourceName="{W}" startDate="{_ts(ldt(h))}" endDate="{_ts(ldt(h + 1))}" value="HKCategoryValueAppleStandHour{v}"/>')
         recs.append(f'<ActivitySummary dateComponents="{d.isoformat()}" activeEnergyBurned="{kcal:.1f}" activeEnergyBurnedGoal="{450 if d.year < 2024 else 550}" activeEnergyBurnedUnit="Cal" '
                     f'appleExerciseTime="{ex:.0f}" appleExerciseTimeGoal="30" appleStandHours="{stand}" appleStandHoursGoal="12"/>')
         # --- heart

@@ -120,6 +120,12 @@ class HealthData:
     # Apple activity rings per date: move_kcal, move_goal, exercise_min, exercise_goal, stand_h, stand_goal.
     rings: pd.DataFrame = field(default_factory=pd.DataFrame)
     profile: dict = field(default_factory=dict)   # dob (ISO date), sex, as the export states them
+    # Minutes asleep per UTC date (index) and hour (columns 0-23), from every sleep record, with or without a time zone.
+    sleep_hourly: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # Apple Watch stand hours per UTC date: the usual minute past the UTC hour they start on (minute), how many (n), agreement (share).
+    stand_minute: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # Each day's clock as read from your rhythm (see clock.py): best UTC offset and how clearly.
+    clock: pd.DataFrame = field(default_factory=pd.DataFrame)
     scope: str = ""                                # human description of an active filter, e.g. "2024 · Italy"
 
     def __getstate__(self):
@@ -365,12 +371,16 @@ class HealthData:
             steps = self.daily["steps"].reindex(idx).sum() if "steps" in self.daily else float("nan")
             hw = how.reindex(idx).astype(str)
             basis = ("unknown" if c[idx].isna().all() else "home" if hw.str.startswith("home").any() else "between")
-            if basis == "between" and len(idx) < min_between:
+            h = None
+            if not self.clock.empty:
+                from .clock import hint
+                h = hint(self, a, b, prev.iat[-1] if len(prev) else None, nxt.iat[0] if len(nxt) else None)
+            if basis == "between" and len(idx) < min_between and not (h and h["away"]):
                 continue  # a few untracked nights at the same place are normal
             out.append({"start": str(a.date()), "end": str(b.date()), "days": len(idx), "basis": basis,
                         "filled_as": None if c[idx].isna().all() else c[idx].dropna().iat[0],
                         "before": prev.iat[-1] if len(prev) else None, "after": nxt.iat[0] if len(nxt) else None,
-                        "steps": float(steps)})
+                        "steps": float(steps), "clock": h})
         return out
 
     def summary(self) -> dict:

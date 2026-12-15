@@ -63,7 +63,7 @@ Python 3.10+.
 git clone https://github.com/himanjal/health-posters.git
 cd health-posters
 python3 -m venv .venv && source .venv/bin/activate   # macOS/Linux; on Windows: .venv\Scripts\activate
-python -m pip install -e ".[all]"     # web app + PDF/PNG + Garmin GPS + offline geocoding
+python -m pip install -e ".[all]"     # web app + PDF/PNG + Garmin GPS
 python -m playwright install chromium # one-time browser download for PDF/PNG
 ```
 
@@ -75,7 +75,6 @@ The minimal install (`python -m pip install -e .`) previews posters as HTML. The
 |---|---|
 | `render` | PDF and PNG output (Playwright + Chromium) |
 | `garmin` | GPS tracks from Garmin `.fit` files (`fitparse`) |
-| `geo` | Countries from Garmin activity coordinates (`reverse_geocoder`, offline) |
 
 For the nicest type, install the free **DM Sans** font; otherwise a system sans-serif is used.
 
@@ -161,7 +160,9 @@ write(pages, "posters", formats=("pdf", "png"), dpi=300)
   |---|---|---|
   | Time zone saved with each night of sleep | ✓ | – |
   | Time zone saved with each workout, or any other record that carries one | ✓ | – |
-  | GPS: start of each workout route or .fit track (offline, needs the `geo` extra) | ✓ | ✓ |
+  | GPS: start of each workout route or .fit track (offline, from bundled country borders) | ✓ | ✓ |
+  | Apple Watch stand hours: they start on the *local* hour, so half- and quarter-hour time zones (India +5:30, Nepal +5:45, …) show exactly. Used between two places only if it holds on your own known days | ✓ | – |
+  | Your daily rhythm: when you move and sleep, in UTC. Picks between the country before and after a gap when their clocks differ by 2+ hours, only if it was right on 98%+ of your known days | ✓ | – |
   | Start coordinates of each activity | – | ✓ |
   | Watch clock (local vs GMT time on daily summaries, sleep and activities): fills a gap between two countries when the day's UTC offset matches only one of them | – | ✓ |
   | Gap between two days in the same country: that country | ✓ | ✓ |
@@ -169,7 +170,17 @@ write(pages, "posters", formats=("pdf", "png"), dpi=300)
 
   You can also add **Google Maps Timeline** (results page → “Fill gaps from Google Maps Timeline”, or `--timeline` on the command line). It reads the phone export (`Timeline.json`) and Google Takeout (`Semantic Location History`, `Records.json`), and fills only days the health export can’t place.
 
-  Not usable: weather on workouts (temperature and humidity, no place), ECG files and record timestamps (Apple writes every time in the time zone of the phone that made the export), and heart-rate rhythm (tested: guessing the time zone from the night-time low was right only a third of the time, so it isn't used). Countries that share a time zone with a neighbour (Kosovo uses Serbia's) show as the neighbour; fix those with a trip. The web page lists how many days each source placed and the share of days known per year.
+  **How the rhythm check works.** Apple writes every timestamp in the time zone of the phone that made the export,
+  so clock times can't show where you were, but the moment in UTC is right, and you keep your local rhythm: steps
+  stop at night and sleep starts in the evening. The app learns your usual day from the days whose place it knows,
+  then tests itself on them (learning from half, checking the other half) and picks the confidence it needs to be
+  right 98% of the time. It fills a gap only by choosing between the countries on either side, and stops at days that
+  fit neither (a third country you didn't record). Each load reports how it did, e.g. *“Clock check: tested on 1,330
+  days with a known place, your daily rhythm picked the right clock 100% of the time it was sure.”* For gaps it can't
+  fill, the list of stretches without a location shows the clock your days ran on (“UTC+5:30 · not USA or Nepal, like
+  India, Sri Lanka”), so you can add the trip.
+
+  Not usable: weather on workouts (temperature and humidity, no place), ECG files and record timestamps (Apple writes every time in the time zone of the phone that made the export), and guessing a country from rhythm alone (a time zone spans many countries, and the night-time heart-rate low was right only a third of the time). Countries that share a time zone with a neighbour (Kosovo uses Serbia's) show as the neighbour; fix those with a trip. The web page lists how many days each source placed and the share of days known per year.
 - **Home country** fills days with no location that are probably at home: before your first or after your last recorded place, gaps of three weeks or more, and gaps next to a home day. A short gap between two foreign places (often a trek with the watch charging overnight) stays unknown; add it as a trip if you know it.
 - **Sleep:** asleep time per night as detected by the watch; nights with under 2 hours are dropped (the watch was probably charging).
 - **Climbing and highest point:** from GPS altitude of recorded activities, smoothed; GPS altitude can be off by a few hundred feet.

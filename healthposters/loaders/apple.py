@@ -54,6 +54,7 @@ UNIT_FIX = {  # convert to canonical units
     ("daylight_min", "hr"): 60, ("daylight_min", "s"): 1 / 60,
 }
 STEPS = "HKQuantityTypeIdentifierStepCount"
+STAND = "HKCategoryTypeIdentifierAppleStandHour"
 STAGE = {"AsleepCore": "core", "AsleepDeep": "deep", "AsleepREM": "rem", "Awake": "awake", "InBed": "inbed"}
 ASLEEP = {"core", "deep", "rem", "asleep"}
 KIND = {"Hiking": "hiking", "Walking": "walking", "Running": "running", "Cycling": "cycling"}
@@ -141,6 +142,7 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     step_h = defaultdict(float)                          # (utc ordinal, hour, source) -> steps
     rings, profile = [], {}
     other_tz = defaultdict(lambda: defaultdict(int))     # date -> {tz: count} from non-sleep records
+    stand_min = defaultdict(lambda: defaultdict(int))    # utc ordinal -> {minute past the UTC hour: count}
     total = src.zip.getinfo(src.xml).file_size if src.zip else os.path.getsize(src.xml)
     fh = src.open_xml()
     counter = _CountingReader(fh)
@@ -197,6 +199,14 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
                     hr_sum[k] += v; hr_n[k] += 1
                     hr_off[od][off] += 1
                 except (TypeError, ValueError, IndexError):
+                    pass
+            elif t == STAND:
+                # the watch's stand hours start on the hour of the local clock, so their
+                # minute past the UTC hour tells half- and quarter-hour time zones apart
+                try:
+                    od, mins, _ = _utc(el.get("startDate", ""))
+                    stand_min[od][mins % 60] += 1
+                except (ValueError, IndexError):
                     pass
             elif t == SLEEP:
                 val = (el.get("value") or "").replace("HKCategoryValueSleepAnalysis", "")
@@ -277,6 +287,12 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
         sh.index = [pd.Timestamp(_date.fromordinal(int(d))) for d in sh.index]
         data.steps_hourly = sh.reindex(columns=range(24)).sort_index()
     data.profile = profile
+    if stand_min:
+        from datetime import date as _date
+        data.stand_minute = pd.DataFrame(
+            [{"date": pd.Timestamp(_date.fromordinal(od)), "minute": max(c, key=c.get), "n": sum(c.values()),
+              "share": max(c.values()) / sum(c.values())} for od, c in stand_min.items()]).set_index("date").sort_index()
+    data.sleep_hourly = _sleep_hourly(sleep)
     if rings:
         R = pd.DataFrame(rings)
         R["date"] = pd.to_datetime(R["date"], errors="coerce")
@@ -298,6 +314,12 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     if not data.tracks:
         data.notes.append("No GPS routes found in the export.")
     data.places = _more_places(data.places, other_tz, data.tracks)
+    from .. import clock
+    n, rep = clock.fill(data)
+    if n:
+        data.notes.append(f"{n} days between two recorded countries were placed by the rhythm of your day (when you move and sleep, in UTC).")
+    if clock.describe(rep):
+        data.notes.append(clock.describe(rep))
     data.notes += _coverage_notes(data)
     progress("Done", 1.0)
     return data
@@ -321,7 +343,7 @@ class _CountingReader(io.RawIOBase):
 def _more_places(places, other_tz, tracks):
     """Add days placed by time zones on other records, then by GPS route start points.
     Sleep time zones win; GPS fills only days with nothing else."""
-    from ..geo import have_geocoder, latlon_countries
+    from ..geo import latlon_countries
     pl = places.copy() if not places.empty else pd.DataFrame(columns=["tz", "country", "how"])
     for day, c in other_tz.items():
         d = pd.Timestamp(day)
@@ -331,7 +353,7 @@ def _more_places(places, other_tz, tracks):
         cc = tz_country(tz)
         if cc:
             pl.loc[d, ["tz", "country", "how"]] = [tz, cc, "time zone of a record"]
-    if tracks and have_geocoder():
+    if tracks:
         todo = [t for t in tracks if t.date not in pl.index]
         ccs = latlon_countries([(float(t.lat[0]), float(t.lon[0])) for t in todo])
         for t, cc in zip(todo, ccs):
@@ -349,14 +371,40 @@ def _coverage_notes(data):
     parts = ", ".join(f"{y}: {v:.0%}" for y, v in by_year.items())
     notes = [f"Location known for {known.mean():.0%} of days ({parts}). Sources: "
              + ", ".join(f"{n} days from {k}" for k, n in how.items()) + "."]
-    from ..geo import have_geocoder
-    if data.tracks and not have_geocoder():
-        notes.append("GPS routes weren't used for locations: install the optional reverse_geocoder package (pip install 'healthposters[geo]').")
     if known.mean() < 0.7:
         src = ("Apple Health only records where you were through time zones saved with sleep and workouts, and GPS routes."
                if data.source == "apple" else "Garmin records where you were only through activity locations, GPS tracks and the watch’s clock.")
         notes.append(src + " Days with none of these show as “Not recorded”: set a home country and add trips to fill them.")
     return notes
+
+
+def _sleep_hourly(sleep) -> pd.DataFrame:
+    """Minutes asleep (or in bed) in each UTC hour: rows UTC dates, columns 0-23.
+    Overlapping records (Watch, iPhone, other apps) count once."""
+    iv = []
+    for s, e, _tz, kind in sleep:
+        if kind == "awake":
+            continue
+        try:
+            a, b = _utc(s), _utc(e)
+        except (ValueError, IndexError):
+            continue
+        t0, t1 = a[0] * 1440 + a[1], b[0] * 1440 + b[1]
+        if 0 < t1 - t0 < 24 * 60:
+            iv.append((t0, t1))
+    if not iv:
+        return pd.DataFrame()
+    iv = np.array(iv, dtype=np.int64)
+    base = int(iv[:, 0].min() // 1440)
+    n = int(iv[:, 1].max() // 1440) - base + 1
+    diff = np.zeros(n * 1440 + 1, dtype=np.int32)
+    np.add.at(diff, iv[:, 0] - base * 1440, 1)
+    np.add.at(diff, iv[:, 1] - base * 1440, -1)
+    on = (np.cumsum(diff[:-1]) > 0).reshape(n, 24, 60).sum(axis=2)
+    keep = on.sum(axis=1) > 0
+    from datetime import date as _date
+    idx = [pd.Timestamp(_date.fromordinal(base + i)) for i in np.flatnonzero(keep)]
+    return pd.DataFrame(on[keep], index=idx, columns=range(24))
 
 
 def _union_hours(starts, ends) -> float:

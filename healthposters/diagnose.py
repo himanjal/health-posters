@@ -96,6 +96,11 @@ def diagnose(path, home=None, trips=None, min_days=3, only=None, print_fn=print)
             agg["routes"] += f["routes"]
         print_fn(f"── {g['start']} → {g['end']}  ({g['days']} days, between {g.get('before') or '?'} and {g.get('after') or '?'}; "
                  f"now {'counted as ' + g['filled_as'] if g.get('filled_as') else 'not counted'})")
+        h = g.get("clock")
+        if h:
+            print_fn(f"   your clock: {h['label']}{' (from stand hours, exact)' if h['exact'] else ' (from your daily rhythm, ±2 h)'}"
+                     + (" — not the country before or after" if h["away"] else "")
+                     + (f"; countries on that clock: {', '.join(h['guess'])}" if h["guess"] else ""))
         if kind != "apple":
             print_fn("   (record-level details are only available for Apple exports)\n")
             continue

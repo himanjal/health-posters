@@ -64,10 +64,12 @@ def apple_zip(path, days=500, seed=1):
             recs.append(f'<Record type="HKCategoryTypeIdentifierSleepAnalysis" sourceName="w" startDate="{ds} 23:30:00 {o}" endDate="{(d + timedelta(days=1)).isoformat()} 06:30:00 {o}" value="HKCategoryValueSleepAnalysisAsleepCore">'
                         f'<MetadataEntry key="HKTimeZone" value="{tz}"/></Record>')
     workouts = []
+    spots = [(40.7, -74.0), (39.95, -75.16), (42.36, -71.06), (38.9, -77.03), (41.5, -81.7),   # US
+             (45.46, 9.19), (41.9, 12.5), (43.77, 11.25)]                                     # Italy
     for k in range(8):
         d = start + timedelta(days=15 + k * 40)
         name = f"route_{d.isoformat()}_9.00am.gpx"
-        routes[name] = _gpx(40 + k, -74 + 3 * k, datetime(d.year, d.month, d.day, 14))
+        routes[name] = _gpx(*spots[k], datetime(d.year, d.month, d.day, 14))
         workouts.append(f'<Workout workoutActivityType="HKWorkoutActivityTypeHiking" duration="120" startDate="{d.isoformat()} 09:00:00 -0500" endDate="{d.isoformat()} 11:00:00 -0500">'
                         f'<WorkoutRoute sourceName="w" startDate="{d.isoformat()} 09:00:00 -0500" endDate="{d.isoformat()} 11:00:00 -0500"><FileReference path="/workout-routes/{name}"/></WorkoutRoute></Workout>')
     for k in range(0, days, 4):  # strength and runs without GPS, with workout statistics

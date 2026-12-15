@@ -17,13 +17,6 @@ from .fixtures import apple_zip, garmin_zip
 NEW = ["fitness", "nights", "week_clock", "tree_rings", "sleep_stages", "workouts", "rings", "records", "relations"]
 
 
-@pytest.fixture(autouse=True)
-def fake_geocoder(monkeypatch):
-    import sys
-    from .test_pipeline import _FakeRG
-    monkeypatch.setitem(sys.modules, "reverse_geocoder", _FakeRG)
-
-
 @pytest.fixture(scope="module")
 def apple(tmp_path_factory):
     return load(apple_zip(str(tmp_path_factory.mktemp("a") / "export.zip")))
@@ -247,8 +240,8 @@ def test_explore_api(client):
     assert client.get(f"/jobs/{jid}/api/view/nope").status_code == 404
     assert client.get(f"/jobs/{jid}/api/view/calendar?start=garbage").status_code == 400
     # one day
-    day = client.get(f"/jobs/{jid}/api/day/2024-01-10").get_json()
-    assert day["place"]["code"] == "NP" and day["night"]["segments"] and day["metrics"] and day["prev"] == "2024-01-09"
+    day = client.get(f"/jobs/{jid}/api/day/2024-01-12").get_json()
+    assert day["place"]["code"] == "NP" and day["night"]["segments"] and day["metrics"] and day["prev"] == "2024-01-11"
     assert len(day["hourly_steps"]) == 24 and len(day["heart"]) == 48
     hike = next(d for d in pd.date_range("2022-06-18", "2022-07-02") if client.get(f"/jobs/{jid}/api/day/{d:%Y-%m-%d}").get_json()["routes"])
     assert hike is not None

@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
-from ..geo import have_geocoder, latlon_countries
+from ..geo import latlon_countries
 from ..model import HealthData, Track, workout_kind
 
 KIND = {"hiking": "hiking", "walking": "walking", "running": "running", "trail_running": "running",
@@ -213,10 +213,7 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
             .sort_values("start").reset_index(drop=True)
         A = pd.DataFrame(acts)
         A = A[A.lat.notna() & A.lon.notna()]
-        if len(A) and not have_geocoder():
-            data.notes.append("Countries need the optional reverse_geocoder package (pip install 'healthposters[geo]'). "
-                              "Until then, set a home country and add trips by hand.")
-        elif len(A):
+        if len(A):
             A["country"] = latlon_countries([(float(a), float(b)) for a, b in zip(A.lat, A.lon)])
             A = A[A.country.notna()]
             pl = A.groupby("date").country.agg(lambda s: s.mode().iat[0]).to_frame()
@@ -229,7 +226,7 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     data.tracks = _fit_tracks(F, acts)
     if not data.tracks:
         data.notes.append("No GPS tracks read. Install the optional `fitparse` package to read Garmin .fit files.")
-    elif have_geocoder():
+    else:
         pl = data.places if not data.places.empty else pd.DataFrame(columns=["country", "tz", "how"])
         todo = [t for t in data.tracks if t.date not in pl.index]
         for t, cc in zip(todo, latlon_countries([(float(t.lat[0]), float(t.lon[0])) for t in todo])):
@@ -242,7 +239,7 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
         if n:
             data.notes.append(f"{n} days between trips were placed because the watch’s clock matched the country before or after.")
     from .apple import _coverage_notes
-    data.notes += [x for x in _coverage_notes(data) if "reverse_geocoder" not in x]
+    data.notes += _coverage_notes(data)
     progress("Done", 1.0)
     return data
 
