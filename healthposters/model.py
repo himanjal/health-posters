@@ -179,6 +179,37 @@ class HealthData:
         out.places = pl
         return out
 
+    def place_gaps(self, min_days: int = 3, min_between: int = 7) -> list[dict]:
+        """Stretches with no recorded location: unknown days, or days filled with
+        the home country. Shown in the app so you can spot trips to add."""
+        if not len(self.daily):
+            return []
+        c = self.country_by_day()
+        how = self.places["how"].reindex(self.daily.index) if "how" in self.places else pd.Series(index=self.daily.index, dtype=object)
+        # weak = no direct evidence that day: unknown, home-filled, or filled because
+        # the same country was recorded on both sides (a short trip can hide there)
+        weak = c.isna() | how.isna() | how.astype(str).str.startswith("home")
+        run = (weak != weak.shift()).cumsum()
+        out = []
+        for _, idx in c[weak].groupby(run[weak]).groups.items():
+            if len(idx) < min_days:
+                continue
+            a, b = idx.min(), idx.max()
+            prev = c[:a - pd.Timedelta(days=1)]
+            prev = prev[~weak.reindex(prev.index, fill_value=False)].dropna()
+            nxt = c[b + pd.Timedelta(days=1):]
+            nxt = nxt[~weak.reindex(nxt.index, fill_value=False)].dropna()
+            steps = self.daily["steps"].reindex(idx).sum() if "steps" in self.daily else float("nan")
+            hw = how.reindex(idx).astype(str)
+            basis = ("unknown" if c[idx].isna().all() else "home" if hw.str.startswith("home").any() else "between")
+            if basis == "between" and len(idx) < min_between:
+                continue  # a few untracked nights at the same place are normal
+            out.append({"start": str(a.date()), "end": str(b.date()), "days": len(idx), "basis": basis,
+                        "filled_as": None if c[idx].isna().all() else c[idx].dropna().iat[0],
+                        "before": prev.iat[-1] if len(prev) else None, "after": nxt.iat[0] if len(nxt) else None,
+                        "steps": float(steps)})
+        return out
+
     def summary(self) -> dict:
         d = self.daily
         return {

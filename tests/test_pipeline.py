@@ -196,3 +196,16 @@ def test_garmin_offsets_fill_gaps(garmin):
     c = d.country_by_day()
     for day, cc in clock["country"].items():
         assert (cc == "US") == (d.utc_offset[day] == -7)
+
+
+def test_place_gaps_lists_home_filled_stretches():
+    import pandas as pd
+    from healthposters.model import HealthData
+    days = pd.date_range("2023-01-01", "2023-02-28")
+    pl = pd.DataFrame({"country": ["GB"] * 10 + ["GB"] * 10, "tz": None, "how": "sleep"},
+                      index=list(pd.date_range("2023-01-01", "2023-01-10")) + list(pd.date_range("2023-02-10", "2023-02-19")))
+    d = HealthData(source="apple", daily=pd.DataFrame({"steps": 1000.0}, index=days), places=pl).with_places("GB")
+    gaps = d.place_gaps()
+    assert any(g["start"] == "2023-02-20" and g["filled_as"] == "GB" for g in gaps)   # home-filled tail
+    # the Jan 11 - Feb 9 gap is counted as UK because the UK is on both sides; it is still listed, since a trip could hide there
+    assert any(g["start"] == "2023-01-11" and g["basis"] == "between" and g["days"] == 30 for g in gaps)

@@ -83,7 +83,9 @@ def _build(jid):
     out = os.path.join(d, "out")
     shutil.rmtree(out, ignore_errors=True)
     write(pages, out, formats=("html",))
-    _save_meta(jid, status="ready", posters=[p[0] for p in pages], catalogue=catalogue(data), summary=data.summary(), built=time.time())
+    gaps = sorted(data.place_gaps(), key=lambda g: g["start"], reverse=True)
+    _save_meta(jid, status="ready", posters=[p[0] for p in pages], catalogue=catalogue(data), summary=data.summary(),
+               gaps=gaps, built=time.time())
 
 
 def _run(jid, path):
@@ -285,6 +287,15 @@ JOB = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="
 <div class="row"><b style="flex:1">{{ p.replace('-',' ')|capitalize }}</b><a class="btn alt" href="/jobs/{{jid}}/file/{{p}}.pdf">PDF</a><a class="btn alt" href="/jobs/{{jid}}/file/{{p}}.png?dpi=300">PNG</a></div></div>{% endfor %}</div>
 {% set skipped = m.catalogue|selectattr('available','equalto',false)|list %}
 {% if skipped %}<h2>Not made from this export</h2><ul class="clean">{% for c in skipped %}<li><b>{{ c.title }}</b>: {{ c.reason }}</li>{% endfor %}</ul>{% endif %}
+{% if m.gaps %}<h2>Stretches with no recorded location</h2>
+<p class="muted">Your export has no location clue for these days. Some are counted as your home country, or as the country recorded on both sides of the gap; others aren’t counted anywhere. If any was a trip, add it under “Trips to add by hand” below (start, end, country code) and redraw.</p>
+<div style="overflow-x:auto"><table style="border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums">
+<thead><tr style="text-align:left;color:var(--sub)"><th style="padding:6px 8px">From</th><th style="padding:6px 8px">To</th><th style="padding:6px 8px;text-align:right">Days</th><th style="padding:6px 8px">Between</th><th style="padding:6px 8px">Now counted as</th><th style="padding:6px 8px">Copy as a trip</th></tr></thead><tbody>
+{% for g in m.gaps[:60] %}<tr style="border-top:1px solid var(--line)"><td style="padding:6px 8px">{{ g.start }}</td><td style="padding:6px 8px">{{ g.end }}</td><td style="padding:6px 8px;text-align:right">{{ g.days }}</td>
+<td style="padding:6px 8px">{{ country_name(g.before) if g.before else '—' }} → {{ country_name(g.after) if g.after else '—' }}</td>
+<td style="padding:6px 8px">{% if not g.filled_as %}Not recorded{% elif g.basis == 'home' %}{{ country_name(g.filled_as) }} (home){% else %}{{ country_name(g.filled_as) }} (same on both sides){% endif %}</td>
+<td style="padding:6px 8px"><code>{{ g.start }}, {{ g.end }}, ??</code></td></tr>{% endfor %}</tbody></table></div>
+{% if m.gaps|length > 60 %}<p class="muted">Showing the 60 most recent of {{ m.gaps|length }}.</p>{% endif %}{% endif %}
 {% if s.notes %}<h2>Notes about your data</h2><ul class="clean">{% for n in s.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
 <h2>Change options</h2><form class="card" method="post" action="/jobs/{{jid}}/options">{% set o = m.options %}""" + OPTIONS_FORM + """<p><button type="submit">Redraw posters</button></p></form>
 {% endif %}
