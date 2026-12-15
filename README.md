@@ -32,28 +32,28 @@ four-year sample with travel, a running habit, an injury and a half marathon.
 
 | Poster | What it shows | Needs |
 |---|---|---|
-| **Every day, one square** | Calendar of every day shaded by steps; GPS-activity days outlined | 60+ days of steps |
-| **Year wrapped** | One page per year: steps, biggest day, climbing, highest point, countries, distance, calmest month, typical night, and the year as a bar strip | A year with 120+ days of steps |
-| **The resting heartbeat** | Resting heart rate as a seismograph, one row per year | 60+ days of resting HR |
 | **Steps by country** | Bubble chart, area = total steps per country, plus a table of every country | Locations in 2+ countries |
-| **Chapters / years side by side** | Medians of steps, resting HR, HRV, sleep, walking speed, VO2 max, flights and distance across periods you choose (default: your last three years) | Two periods with data |
-| **Light paintings** | Every GPS route traced as a glowing line on black (hikes if you have 12+, otherwise all activities) | 4+ GPS activities |
-| **The shape of my day** | A 24-hour radial clock of typical heart rate at each time of day, one loop per chapter/year | Intraday heart rate (Apple Watch) |
 | **A day in each country** | Every day as a dot, grouped by country, sorted by the typical day | Locations in 2+ countries |
-| **How I slept, where** | Typical bedtime to waking in each country, shaded by how often you were asleep at each hour | Sleep in 2+ countries |
 | **Every day, every step** | Every day as one bar (height = steps, colour = where you were), one row per year, with your moments and your biggest day labelled | 60+ days of steps |
 | **The journey, one arc at a time** | Every move between places drawn as arcs, plus every stay listed by year | 3+ places |
-| **The fitness line** | One 0–100 fitness score over time (see below), with your moments marked and a braid of the measures behind it. Settings: smoothing window, the weight of each measure | 2+ fitness measures, 60+ scored days |
-| **A thousand nights** | Every night as one line from falling asleep to waking, a column per year. Colour by length, sleep stages, weekday or place | 30+ nights |
-| **The week, hour by hour** | A radial clock of the whole week: steps (or heart rate) for every hour, Monday to Sunday, with the busiest hour, weekday vs weekend | Hourly steps or heart rate on 28+ days |
-| **Tree rings** | A ring per year, a sliver per day, coloured by any measure you pick | 60+ days of any measure |
+| **How I slept, where** | Typical bedtime to waking in each country, shaded by how often you were asleep at each hour | Sleep in 2+ countries |
 | **Inside the night** | The tide of sleep stages through a typical night, and the deep/core/REM mix month by month | 20+ nights with stages |
 | **Every workout** | Every workout as a star: day of the year × time of day, sized by duration or energy, coloured by kind | 10+ workouts |
+| **The fitness line** | One 0–100 fitness score over time (see below), with your moments marked and a braid of the measures behind it. Settings: smoothing window, the weight of each measure | 2+ fitness measures, 60+ scored days |
+| **The shape of my day** | A 24-hour radial clock of typical heart rate at each time of day, one loop per chapter/year | Intraday heart rate (Apple Watch) |
+| **A thousand nights** | Every night as one line from falling asleep to waking, a column per year. Colour by length, sleep stages, weekday or place | 30+ nights |
+| **Light paintings** | Every GPS route traced as a glowing line on black (hikes if you have 12+, otherwise all activities) | 4+ GPS activities |
+| **The week, hour by hour** | A radial clock of the whole week: steps (or heart rate) for every hour, Monday to Sunday, with the busiest hour, weekday vs weekend | Hourly steps or heart rate on 28+ days |
+| **Tree rings** | A ring per year, a sliver per day, coloured by any measure you pick | 60+ days of any measure |
+| **The resting heartbeat** | Resting heart rate as a seismograph, one row per year | 60+ days of resting HR |
+| **Every day, one square** | Calendar of every day shaded by steps; GPS-activity days outlined | 60+ days of steps |
 | **Closing the rings** | Every day's move/exercise/stand rings as tiny glyphs, and how often each closed per month | Apple Watch rings on 30+ days |
 | **Personal bests** | Records and streaks: biggest day, longest streak, calmest heart, longest night, most workouts in a week, highest point, biggest climb and more | 4+ records |
 | **What moves together** | A matrix of which measures rise and fall together, plus a close look at any pair (raw, or vs your own normal; with a lag of 0–2 days) | 3+ measures with 30+ days |
+| **Chapters / years side by side** | Medians of steps, resting HR, HRV, sleep, walking speed, VO2 max, flights and distance across periods you choose (default: your last three years) | Two periods with data |
+| **Year wrapped** | One page per year: steps, biggest day, climbing, highest point, countries, distance, calmest month, typical night, and the year as a bar strip | A year with 120+ days of steps |
 
-A poster whose data is missing is skipped, and the app tells you why.
+Posters appear in this order. A poster whose data is missing is skipped, and the app tells you why.
 
 ## Install
 
