@@ -34,10 +34,12 @@ async function detail(id) {
 function derive(h) {   // points arrive as [x, y, elevation, local seconds, hr, day, km]
   const P = h.pts.map(r => ({x: r[0], y: r[1], e: r[2], t: r[3], hr: r[4] < 0 ? null : r[4], day: r[5], d: r[6]})), n = P.length;
   h.P = P; h.es = P.map(p => p.e); h.multi = h.days > 1;
-  h.spd = P.map((_, i) => { const a = Math.max(0, i - 4), b = Math.min(n - 1, i + 4); if (P[a].day !== P[b].day) return null; let dt = 0; for (let j = a + 1; j <= b; j++) { const x = P[j].t - P[j - 1].t; if (x < 300) dt += x } return dt > 0 ? (P[b].d - P[a].d) / (dt / 3600) : null });
-  h.grd = P.map((_, i) => { const a = Math.max(0, i - 5), b = Math.min(n - 1, i + 5), dd = (P[b].d - P[a].d) * 1000; return P[a].day === P[b].day && dd > 0 ? (h.es[b] - h.es[a]) / dd : 0 });
+  h.transfers = h.transfers || []; h.transfers.forEach(t => { if (P[t.i]) P[t.i].tr = t.km });
+  let pc = 0; P.forEach((p, i) => { if (i && (p.day !== P[i - 1].day || p.tr != null)) pc++; p.pc = pc });   // a piece: walked without a night or a ride
+  h.spd = P.map((_, i) => { const a = Math.max(0, i - 4), b = Math.min(n - 1, i + 4); if (P[a].pc !== P[b].pc) return null; let dt = 0; for (let j = a + 1; j <= b; j++) { const x = P[j].t - P[j - 1].t; if (x < 300) dt += x } return dt > 0 ? (P[b].d - P[a].d) / (dt / 3600) : null });
+  h.grd = P.map((_, i) => { const a = Math.max(0, i - 5), b = Math.min(n - 1, i + 5), dd = (P[b].d - P[a].d) * 1000; return P[a].pc === P[b].pc && dd > 0 ? (h.es[b] - h.es[a]) / dd : 0 });
   h.dayIdx = []; for (let d = 0; d < h.days; d++) { let a = -1, b = -1; for (let i = 0; i < n; i++) if (P[i].day === d) { if (a < 0) a = i; b = i } if (a >= 0) h.dayIdx.push([a, b]) }
-  h.joins = []; h.recs.forEach((r, j) => { const nx = h.recs[j + 1]; if (nx && nx.day === r.day) { const i = P.findIndex(p => p.t >= nx.a); if (i > 0) h.joins.push(i) } });
+  h.joins = []; h.recs.forEach((r, j) => { const nx = h.recs[j + 1]; if (nx && nx.day === r.day && !nx.transfer) { const i = P.findIndex(p => p.t >= nx.a); if (i > 0) h.joins.push(i) } });
   h.hi = h.es.indexOf(Math.max(...h.es));
   return h;
 }
@@ -90,7 +92,7 @@ function drawMap(svg, hs, o = {}) {
   const lbl = (x, y, t, side) => { const w = t.length * 6.2; for (const [dx, dy] of [[0, side > 0 ? 19 : -11], [0, side > 0 ? -11 : 19], [w / 2 + 9, 4], [-w / 2 - 9, 4], [0, side > 0 ? 32 : -24]]) { const bx = [x + dx - w / 2, y + dy - 11, x + dx + w / 2, y + dy + 3]; if (!placed.some(q => bx[0] < q[2] && bx[2] > q[0] && bx[1] < q[3] && bx[3] > q[1])) { placed.push(bx); return halo(x + dx, y + dy, t) } } return "" };
   hs.forEach((h, j) => {
     const P = h.P, col = o.colors ? o.colors[j] : INK;
-    let d = ""; for (let i = 0; i < P.length; i++) d += (i && P[i].day === P[i - 1].day ? "L" : "M") + X(P[i].x).toFixed(1) + " " + Y(P[i].y).toFixed(1);
+    let d = ""; for (let i = 0; i < P.length; i++) d += (i && P[i].pc === P[i - 1].pc ? "L" : "M") + X(P[i].x).toFixed(1) + " " + Y(P[i].y).toFixed(1);
     g += `<path d="${d}" stroke="${col}" stroke-width="${o.w || 1.6}" stroke-linejoin="round" stroke-linecap="round" fill="none"/>`;
     if (o.marks) {
       const at = i => [X(P[i].x), Y(P[i].y)];
@@ -98,6 +100,7 @@ function drawMap(svg, hs, o = {}) {
       if (Math.hypot(P[0].x - P.at(-1).x, P[0].y - P.at(-1).y) > .15) { const [x, y] = at(P.length - 1); g += `<rect x="${x - 4}" y="${y - 4}" width="8" height="8" fill="${INK}"/>` + lbl(x, y, "Finish", 1) }
       h.dayIdx.slice(0, -1).forEach(([, e], k) => { const [x, y] = at(e); g += `<path d="M${x - 5} ${y + 4}L${x} ${y - 5}L${x + 5} ${y + 4}Z" fill="${INK}"/>` + lbl(x, y, `${h.camps[k] || "Night " + (k + 1)} · ${elev(h.es[e])}`, -1) });
       { const [x, y] = at(h.hi); g += `<path d="M${x - 5} ${y + 4}L${x} ${y - 5}L${x + 5} ${y + 4}Z" fill="none" stroke="${INK}" stroke-width="1.4"/>` + lbl(x, y - 3, "Top " + elev(h.top), -1) }
+      h.transfers.forEach(t => { const [x0, y0] = at(t.i - 1), [x1, y1] = at(t.i); g += `<path d="M${x0} ${y0}L${x1} ${y1}" stroke="${INK}" stroke-width="1.2" stroke-dasharray="3 4" fill="none"/><circle cx="${x0}" cy="${y0}" r="3" fill="${INK}"/><circle cx="${x1}" cy="${y1}" r="3" fill="${INK}"/>` + lbl((x0 + x1) / 2, (y0 + y1) / 2, `Transfer · ${dist(t.km)}`, 1) });
       h.joins.forEach(i => { const [x, y] = at(i); g += `<rect x="${x - 3.5}" y="${y - 3.5}" width="7" height="7" transform="rotate(45 ${x} ${y})" fill="#e9e3d7" stroke="${INK}" stroke-width="1.3"/>` + lbl(x, y, "Recordings joined", 1) });
     }
   });
@@ -120,9 +123,10 @@ function drawProfile(svg, hs, o = {}) {
   hs.forEach((h, j) => { const P = h.P, col = o.colors ? o.colors[j] : INK;
     if (hs.length === 1) {
       if (h.multi) h.dayIdx.forEach(([a, b], k) => { const xa = X(P[a].d), xb = X(P[b].d); g += T((xa + xb) / 2, mt - 6, "Day " + (k + 1), "middle"); if (k) g += `<path d="M${xa} ${mt}V${Hh - mb}" stroke="${FAINT}" stroke-dasharray="2 3"/>` });
+      h.transfers.forEach(t => { const x = X(P[t.i].d), ya = Y(h.es[t.i - 1]), yb = Y(h.es[t.i]); g += `<path d="M${x} ${ya}V${yb}" stroke="${INK}" stroke-dasharray="2 3"/>` + T(x + 5, Math.min(ya, yb) - 6, "Transfer", "start") });
       let f = `M${X(P[0].d)} ${Hh - mb}`; for (let i = 0; i < P.length; i++) f += `L${X(P[i].d).toFixed(1)} ${Y(h.es[i]).toFixed(1)}`; g += `<path d="${f}L${X(P.at(-1).d)} ${Hh - mb}Z" fill="${FILL}"/>`;
     }
-    let d = ""; for (let i = 0; i < P.length; i++) d += (i && P[i].day === P[i - 1].day ? "L" : "M") + X(P[i].d).toFixed(1) + " " + Y(h.es[i]).toFixed(1);
+    let d = ""; for (let i = 0; i < P.length; i++) d += (i && P[i].pc === P[i - 1].pc ? "L" : "M") + X(P[i].d).toFixed(1) + " " + Y(h.es[i]).toFixed(1);
     g += `<path d="${d}" stroke="${col}" stroke-width="${hs.length > 1 ? 1.3 : 1.5}" fill="none"/>` });
   g += `<g class="cur"></g><rect x="${ml}" y="0" width="${W - ml - mr}" height="${Hh}" fill="transparent"/>`; svg.innerHTML = g;
   live.push({kind: "prof", svg, hs, X, Y, m: [mt, Hh - mb]});
@@ -151,25 +155,34 @@ function readout(h, d) {
 function splits(h) {
   const P = h.P, U = DU(), out = []; let a = 0;
   for (let k = 1; ; k++) { let b = P.findIndex(p => p.d >= k * U); const last = b < 0; if (last) b = P.length - 1;
-    let t = 0, hr = 0, n = 0, up = 0, dn = 0; for (let i = a + 1; i <= b; i++) { if (P[i].day === P[i - 1].day) { const dt = P[i].t - P[i - 1].t; if (dt < 300) t += dt; const g = h.es[i] - h.es[i - 1]; if (g > 0) up += g; else dn -= g } if (P[i].hr) { hr += P[i].hr; n++ } }
+    let t = 0, hr = 0, n = 0, up = 0, dn = 0; for (let i = a + 1; i <= b; i++) { if (P[i].pc === P[i - 1].pc) { const dt = P[i].t - P[i - 1].t; if (dt < 300) t += dt; const g = h.es[i] - h.es[i - 1]; if (g > 0) up += g; else dn -= g } if (P[i].hr) { hr += P[i].hr; n++ } }
     const len = (P[b].d - P[a].d) / U; if (len > .05) out.push({k, len, t, up, dn, hr: n ? hr / n : null, day: P[b].day}); if (last || k > 400) break; a = b }
   return out;
 }
 let CURRENT = null;
+function recNote(h) {   // how the recordings became one hike, in words
+  const R = h.recs, out = [`${R.length} hiking workouts, one ${h.multi ? "trek" : "hike"}.`];
+  const split = R.findIndex((r, j) => R[j + 1] && R[j + 1].day === r.day && !R[j + 1].transfer);
+  if (split >= 0) out.push(`On day ${R[split].day + 1} a recording stopped and the next began soon after on the same spot (◇ on the map).`);
+  R.forEach((r, j) => { if (r.transfer) { const t = h.transfers.find(x => h.P[x.i].day === r.day) || h.transfers[0]; out.push(`Before day ${r.day + 1}, a ride${t ? ` of ${dist(t.km)}` : ""} to where the walk went on (dashed on the map).`) } });
+  const nights = R.filter((r, j) => ((R[j + 1] ? R[j + 1].day : h.days) - r.day) > 1).length;
+  if (nights) out.push(`${nights === 1 ? "One recording" : nights + " recordings"} ran through a night, paused and resumed the next morning.`);
+  else if (h.multi) out.push("Each day began within a kilometre of the previous day's finish.");
+  return out.join(" ");
+}
 function oneView(h) {
   const sp = splits(h), mx = Math.max(...sp.map(s => s.up)) || 1, bestUp = sp.filter(s => s.t > 300).reduce((a, s) => s.up / s.t > a.up / a.t ? s : a, sp[0]);
   const fig = (v, k) => `<div><b>${v}</b><span>${k}</span></div>`;
   let zone = `<p class="dim">No heart rate was recorded on this hike.</p>`;
   if (h.hrAvg) { const Z = [[0, 110, "Easy"], [110, 125, "Steady"], [125, 140, "Working"], [140, 999, "Hard"]], zt = Z.map(() => 0); let tot = 0;
-    for (let i = 1; i < h.P.length; i++) { const p = h.P[i]; if (p.day !== h.P[i - 1].day || !p.hr) continue; const dt = Math.min(300, p.t - h.P[i - 1].t); tot += dt; zt[Z.findIndex(z => p.hr >= z[0] && p.hr < z[1])] += dt }
+    for (let i = 1; i < h.P.length; i++) { const p = h.P[i]; if (p.pc !== h.P[i - 1].pc || !p.hr) continue; const dt = Math.min(300, p.t - h.P[i - 1].t); tot += dt; zt[Z.findIndex(z => p.hr >= z[0] && p.hr < z[1])] += dt }
     if (tot) zone = `<div style="display:flex;height:8px;border-radius:4px;overflow:hidden;gap:2px;margin:4px 0 6px">${Z.map((z, j) => `<div style="width:${zt[j] / tot * 100}%;background:${mix(j / 3)}"></div>`).join("")}</div>
       <div class="dim">${Z.map((z, j) => zt[j] ? `${z[2]} ${Math.round(zt[j] / tot * 100)}%` : "").filter(Boolean).join(" · ")} · highest ${Math.round(h.hrMax)} bpm</div>` }
   let recs = "";
   if (h.recs.length > 1) { const d0 = Math.floor(h.recs[0].a / 86400), span = Math.floor(h.recs.at(-1).b / 86400) - d0 + 1, pos = t => (Math.floor(t / 86400) - d0 + Math.max(0, Math.min(1, ((t % 86400) / 3600 - 4) / 16))) / span * 100;
-    const split = h.recs.findIndex((r, j) => h.recs[j + 1] && h.recs[j + 1].day === r.day);
     recs = `<div class="card"><h2>Joined from ${h.recs.length} recordings</h2><div style="position:relative;height:34px;margin:6px 0">${h.recs.map((r, j) => `<div style="position:absolute;left:${pos(r.a)}%;width:${Math.max(.8, pos(r.b) - pos(r.a))}%;top:${h.recs[j - 1] && h.recs[j - 1].day === r.day ? 12 : 2}px;height:7px;border-radius:4px;background:${INK}"></div>`).join("")}
       ${Array.from({length: span}, (_, k) => `<div style="position:absolute;left:${k / span * 100}%;top:22px;font-size:11px;color:var(--faint)">${k + 1}</div>`).join("")}</div>
-      <p class="note">${h.recs.length} hiking workouts, one ${h.multi ? "trek" : "hike"}: ${h.multi ? "each day began within a kilometre of the previous day's finish" : "each began where the last stopped"}${split >= 0 ? `. On day ${h.recs[split].day + 1} a recording stopped and the next began soon after on the same spot (◇ on the map)` : ""}. Days run 4am to 8pm.</p></div>` }
+      <p class="note">${recNote(h)} Days run 4am to 8pm.</p></div>` }
   return `<div class="grid two"><div class="card"><svg id="m1" role="img" aria-label="Route map"></svg></div>
     <div class="card" style="display:flex;flex-direction:column;gap:16px"><div class="figs">${fig(dist(h.dist), h.multi ? h.days + " days" : "distance")}${fig(elev(h.up), "climbed")}${fig(dur(h.mv), "moving" + (h.multi ? "" : " · " + dur(h.elapsed) + " in all"))}${fig(elev(h.top), "top")}
       ${fig(h.vam ? rate(h.vam, 3600) : "–", "climbing rate")}${fig(h.hrAvg ? Math.round(h.hrAvg) + " bpm" : "–", "average heart rate")}</div>
@@ -179,7 +192,7 @@ function oneView(h) {
     ${sp.map(s => `<tr data-s="${s.k}"><td>${s.k}${s.len < .95 ? ` <span class="dim">${s.len.toFixed(2)}</span>` : ""}${h.multi && sp.find(x => x.day === s.day) === s ? ` <span class="dim">day ${s.day + 1}</span>` : ""}</td><td>${dur(s.t)}</td><td>${s.t ? pace(s.len * DU() / (s.t / 3600)) : "–"}</td><td>${Math.round(s.up * EF())}</td>
     <td style="width:40px"><i style="display:block;height:5px;border-radius:3px;background:${s === bestUp ? ACC : INK};width:${(s.up / mx * 100).toFixed(0)}%"></i></td><td>${Math.round(s.dn * EF())}</td><td>${s.hr ? Math.round(s.hr) : "–"}</td></tr>`).join("")}</tbody></table></div>
     <p class="note">${IMP ? "Feet" : "Metres"} up and down. <span style="color:var(--acc)">Orange</span>: fastest climbing ${IMP ? "mile" : "kilometre"}.</p></div>
-    <div class="grid">${h.multi ? `<div class="card"><h2>Day by day</h2><div class="scroll" style="max-height:none"><table><thead><tr><th>Day</th><th>${DL()}</th><th>Up</th><th>Hours</th><th style="text-align:left">Slept at</th></tr></thead><tbody>${h.dayIdx.map(([a, b], k) => { let up = 0; for (let i = a + 1; i <= b; i++) { const g = h.es[i] - h.es[i - 1]; if (g > 0) up += g }
+    <div class="grid">${h.multi ? `<div class="card"><h2>Day by day</h2><div class="scroll" style="max-height:none"><table><thead><tr><th>Day</th><th>${DL()}</th><th>Up</th><th>Hours</th><th style="text-align:left">Slept at</th></tr></thead><tbody>${h.dayIdx.map(([a, b], k) => { let up = 0; for (let i = a + 1; i <= b; i++) { const g = h.es[i] - h.es[i - 1]; if (g > 0 && h.P[i].pc === h.P[i - 1].pc) up += g }
       return `<tr><td>${k + 1}</td><td>${((h.P[b].d - h.P[a].d) / DU()).toFixed(1)}</td><td>${Math.round(up * EF()).toLocaleString()}</td><td>${((h.P[b].t - h.P[a].t) / 3600).toFixed(1)}</td><td style="text-align:left;white-space:normal">${k < h.dayIdx.length - 1 ? `${esc(h.camps[k] || "")}<span class="dim"> · ${elev(h.es[b])}</span>` : "Finish"}</td></tr>` }).join("")}</tbody></table></div></div>` : ""}
     <div class="card"><h2>Going up and coming down</h2><div class="figs">${fig(dur(h.aT), "going up · " + (h.aT ? rate(h.aUp, h.aT) : "–"))}${fig(dur(h.dT), "coming down · " + (h.dT ? rate(h.dDn, h.dT) : "–"))}</div>
       ${bestUp ? `<p class="note">Fastest climbing ${IMP ? "mile" : "kilometre"}: ${bestUp.k}, ${elev(bestUp.up)} in ${dur(bestUp.t)}.</p>` : ""}</div>
@@ -261,10 +274,10 @@ function mileTable(hs, CC) {
   ${Array.from({length: n}, (_, k) => { const ts = S2.map(x => x[k].t), b = Math.min(...ts); return `<tr><td>${k + 1}</td><td>${elev(S2[0][k].up)}</td>${ts.map(t => `<td class="${t === b ? "best" : ""}">${dur(t)}</td>`).join("")}</tr>` }).join("")}</tbody></table></div>
   <p class="note">Time for each ${IMP ? "mile" : "kilometre"}, fastest in orange.</p></div>`;
 }
-function movingAt(h) { const P = h.P, out = [0]; let t = 0; for (let i = 1; i < P.length; i++) { const dt = P[i].t - P[i - 1].t; if (P[i].day === P[i - 1].day && dt < 300) t += dt; out.push(t) } return out }
+function movingAt(h) { const P = h.P, out = [0]; let t = 0; for (let i = 1; i < P.length; i++) { const dt = P[i].t - P[i - 1].t; if (P[i].pc === P[i - 1].pc && dt < 300) t += dt; out.push(t) } return out }
 function gainChart(svg, hs) {
   const CC = roleColors(hs), same = sameRoute(hs), Hh = 270, W = frame(svg, Hh), ml = 56, mr = 100, mt = 12, mb = 22; let g = "";
-  const ser = hs.map(h => { const m = movingAt(h); let up = 0; return h.P.map((p, i) => { if (i && p.day === h.P[i - 1].day) { const d = h.es[i] - h.es[i - 1]; if (d > 0) up += d } return [m[i] / 3600, up * EF()] }).filter((_, i, a) => i % 3 === 0 || i === a.length - 1) });
+  const ser = hs.map(h => { const m = movingAt(h); let up = 0; return h.P.map((p, i) => { if (i && p.pc === h.P[i - 1].pc) { const d = h.es[i] - h.es[i - 1]; if (d > 0) up += d } return [m[i] / 3600, up * EF()] }).filter((_, i, a) => i % 3 === 0 || i === a.length - 1) });
   const xm = Math.max(...ser.map(s => s.at(-1)[0])) || 1, ym = Math.max(...ser.map(s => s.at(-1)[1])) * 1.04 || 1, X = v => ml + v / xm * (W - ml - mr), Yf = v => mt + (1 - v / ym) * (Hh - mt - mb);
   nice(0, ym, 4).forEach(v => { g += `<path d="M${ml} ${Yf(v)}H${W - mr}" stroke="#d8d0c1"/>` + T(ml - 6, Yf(v) + 4, Math.round(v).toLocaleString() + " " + EL(), "end") });
   nice(0, xm, 6).forEach(v => g += T(X(v), Hh - 5, v + " h", "middle"));

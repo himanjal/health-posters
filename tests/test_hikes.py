@@ -66,6 +66,65 @@ def test_day_loops_from_one_hotel_stay_apart():
     assert {h["repeats"] for h in hs} == {3} and len({h["route"] for h in hs}) == 1
 
 
+def _join(*trs):
+    """One recording made of several walks (a workout paused and resumed)."""
+    c = lambda f: np.concatenate([getattr(t, f) for t in trs])
+    return Track(id="j", start=trs[0].start, kind="hiking", lat=c("lat"), lon=c("lon"), ele=c("ele"), t=c("t"), hr=c("hr"))
+
+
+def test_one_recording_paused_overnight_is_two_days():
+    a = _walk(28.0, 84.0, T0)                                   # 08:00 UTC
+    la, lo, t = _end(a)
+    b = _walk(la, lo, t + 15 * 3600, base=800)                  # resumed the next morning
+    la, lo, t = _end(b)
+    c = _walk(la, lo, t + 2.5 * 3600, base=1100)                # a long lunch: still day two
+    h = _hikes([_join(a, b, c)])[0]
+    assert h["days"] == 2 and len(h["recs"]) == 1
+    assert H.detail(h, {})["camps"] == ["Night 1"]
+    assert h["dayidx"][0][1] == len(a.lat) - 1                 # the night is where it was paused
+
+
+def test_trek_goes_on_after_a_transfer():
+    a = _walk(28.0, 84.0, T0)
+    la, lo, t = _end(a)
+    b = _walk(la + 0.15, lo + 0.1, t + 14 * 3600, base=1500)    # a jeep, ~19 km, then walk on
+    la, lo, t = _end(b)
+    c = _walk(la, lo, t + 14 * 3600, base=1800)
+    hs = _hikes([a, b, c])
+    assert len(hs) == 1 and hs[0]["days"] == 3
+    h = hs[0]
+    assert [r["transfer"] for r in h["recs"]] == [False, True, False]
+    assert h["up"] == pytest.approx(900, rel=0.1)              # the ride's change of height isn't climbing
+    km = 199 * 0.0003 * 111.32 * np.cos(np.radians(28))
+    assert h["dist"] == pytest.approx(3 * km, rel=0.05)         # nor is its distance walked
+    d = H.detail(h, {})
+    assert len(d["transfers"]) == 1 and d["transfers"][0]["km"] > 15
+    # a loop the next day, 20 km away, is a day hike, not a trek
+    loop_day = _walk(la + 0.15, lo, t + 14 * 3600, n=100)
+    back = _walk(float(loop_day.lat[-1]), float(loop_day.lon[-1]), float(loop_day.t[-1]) + 20, n=100, dlo=-0.0003, climb=-300)
+    assert len(_hikes([a, _join(loop_day, back)])) == 2
+    # a road trip of one-way day hikes (a ride before each, no night walked on from) stays apart
+    assert len(_hikes([a, b])) == 2
+
+
+@pytest.mark.parametrize("glitch_at", [0.0, 150.0])   # reads 0, or a wrong height
+def test_elevation_glitches_are_smoothed_over(glitch_at):
+    up = _walk(46.0, 7.0, T0, n=300, climb=600)
+    la, lo, t = _end(up)
+    # paused at the top, and on resuming the altitude reads 0 for a while before it recovers
+    glitch = _walk(la, lo, t + 1800, n=30, dlo=0.00001, climb=0, base=glitch_at)
+    down = _walk(la, lo + 0.0003, t + 2400, n=300, climb=-600, base=1100)
+    h = _hikes([_join(up, glitch, down)])[0]
+    assert h["up"] == pytest.approx(600, rel=0.1) and h["down"] == pytest.approx(600, rel=0.1)
+    assert h["es"].min() > 450
+    # a step that stays (the altimeter reset on resuming) is lined up, not climbed
+    a = _walk(46.0, 7.0, T0, n=300, climb=300)
+    la, lo, t = _end(a)
+    b = _walk(la, lo, t + 900, n=100, climb=50, base=800 - 200)
+    h = _hikes([_join(a, b)])[0]
+    assert h["up"] == pytest.approx(350, rel=0.1) and h["down"] < 30
+
+
 def test_far_apart_hikes_and_other_kinds_are_separate():
     a = _walk(46.0, 7.0, T0)
     b = _walk(46.5, 7.5, T0 + 4 * 3600)                  # same day, far away
@@ -127,7 +186,7 @@ def test_hikes_pages(client):
     assert trek["name"] == "5-day trek in Nepal" and trek["date"] == "2024-01-08"
     assert max(h["repeats"] for h in j["hikes"]) >= 10            # the loop near home
     d = client.get(f"/jobs/{jid}/api/hikes/{trek['id']}").get_json()
-    assert len(d["recs"]) == 6 and d["camps"] == ["Night 1", "Night 2", "Night 3", "Night 4"]
+    assert len(d["recs"]) == 5 and [r["transfer"] for r in d["recs"]] == [False, False, False, True, False] and len(d["transfers"]) == 1 and d["camps"] == ["Night 1", "Night 2", "Night 3", "Night 4"]
     assert client.get(f"/jobs/{jid}/api/hikes/nope").status_code == 404
     # rename, then clear the name
     assert client.post(f"/jobs/{jid}/api/hikes/{trek['id']}/name", json={"name": "Annapurna"}).status_code == 200

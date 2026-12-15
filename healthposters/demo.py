@@ -127,6 +127,9 @@ def make_demo(path: str, seed: int = 7) -> str:
     days = (END - START).days + 1
     loop = _home_loop(HOME[1], HOME[2])
     trek = dict(zip([date(2024, 1, 8) + timedelta(days=k) for k in range(5)], _trek(28.05, 84.85)))
+    for k in (3, 4):                  # a jeep ride before day 4: the walk goes on 13 km away, lower down
+        dd = date(2024, 1, 8) + timedelta(days=k)
+        trek[dd] = [(la + .04, lo + .12, e - 250) for la, lo, e in trek[dd]]
     hike_n = 0
     trnd = random.Random(seed + 1)   # the timed hikes draw from their own stream, leaving the rest as it was
     prev_tz = HOME[0]
@@ -229,20 +232,28 @@ def make_demo(path: str, seed: int = 7) -> str:
             wk.append(("Hiking", ldt(8, 30), km / 3.5 * 60 + climb / 6, km, climb, base_ele))
         if d.weekday() == 5 and not travel and rnd.random() < 0.15:
             wk.append(("Tennis", ldt(10), rnd.uniform(50, 90), None, 0, 0))
-        timed = []
-        if d in trek:
-            leg = trek[d]
-            if d == date(2024, 1, 10):        # an accidental stop: two recordings for one day
-                c = len(leg) * 45 // 100
-                timed += [(leg[:c + 1], ldt(7, 10), 0), (leg[c + 1:], None, 8)]
-            else:
-                timed.append((leg, ldt(7, 20), 0))
+        timed = []                        # recordings: ([(points, start or None), ...], minutes after the last)
+        if d == date(2024, 1, 8):         # days 1 and 2 in one recording, paused for the night
+            timed.append(([(trek[d], ldt(7, 20)), (trek[d + timedelta(days=1)], ldt(7, 20, dd=1))], 0))
+        elif d == date(2024, 1, 10):      # an accidental stop: two recordings for one day
+            leg = trek[d]; c = len(leg) * 45 // 100
+            timed += [([(leg[:c + 1], ldt(7, 10))], 0), ([(leg[c + 1:], None)], 8)]
+        elif d in trek and d != date(2024, 1, 9):
+            timed.append(([(trek[d], ldt(7, 20))], 0))
         elif not travel and weekend and 4 <= d.month <= 10 and d.toordinal() % 35 in (0, 1, 2, 3, 4, 5, 6) and d.weekday() == 6:
-            timed.append((loop, ldt(8, 45), 0))
+            timed.append(([(loop, ldt(8, 45))], 0))
         prev_end = None
-        for pts, st, wait in timed:
-            st = st or prev_end + timedelta(minutes=wait)
-            times = _walk_times(trnd, pts, st, fit)
+        for parts, wait in timed:
+            pts, times = [], []
+            for part, st0 in parts:
+                times += _walk_times(trnd, part, st0 or prev_end + timedelta(minutes=wait), fit)
+                pts += part
+            if parts[0][0] is loop and trnd.random() < .3:
+                # paused at the top; on resuming, the altitude reads 0 for a while
+                k = max(range(len(pts)), key=lambda j: pts[j][2])
+                times = times[:k + 1] + [t + timedelta(minutes=20) for t in times[k + 1:]]
+                pts = pts[:k + 1] + [(la, lo, 0.0) for la, lo, _ in pts[k + 1:k + 26]] + pts[k + 26:]
+            st = times[0]
             prev_end = times[-1]
             km = sum(math.hypot((b[0] - a[0]) * 110.57, (b[1] - a[1]) * 111.32 * math.cos(math.radians(a[0]))) for a, b in zip(pts, pts[1:]))
             hr = _hike_hr(pts, times, fit, trnd)

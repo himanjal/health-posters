@@ -132,6 +132,12 @@ A list of your hikes on the left drives three views:
 Recordings are joined into whole hikes. A recording that starts within 2 hours and 300 m of where the last one
 stopped is the same outing (an accidental stop). One that starts within 36 hours and 1 km of the last finish
 continues a multi-day trek. This applies only if the trek had moved on, so day hikes from the same hotel stay separate.
+A trek also goes on after a **transfer** (a ride of up to 60 km overnight, dashed on the map). This needs the day before
+to have ended away from where it began, the next walk to go from one place to another, and the trek to have at least one
+night walked on from where you slept. Nights are found from the times, so a workout paused overnight and resumed the
+next morning is two days. A new day starts after a break of over 6 hours, or over 2 hours that runs past 4am.
+Altitude glitches are smoothed over, for example the altitude reading 0 for a while after a pause. A stretch that drops
+or jumps further than a walker could and then comes back is filled in, and a step that stays is lined up.
 Exports loaded with an older version need loading again for this page (it needs each point's time).
 
 ### Sample data
