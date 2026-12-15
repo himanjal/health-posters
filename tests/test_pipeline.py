@@ -84,7 +84,7 @@ def test_all_core_posters(which, request):
     expected = {"calendar", "wrapped", "resting_hr", "steps_by_country", "chapters"}
     if which == "apple":
         expected |= {"light_paintings", "heart_clock", "travel_arcs"}
-    expected |= {"day_by_country", "sleep_by_country"}
+    expected |= {"day_by_country", "sleep_by_country", "steps_barcode"}
     for pid in expected:
         assert cat[pid]["available"], (pid, cat[pid]["reason"])
     pages = generate(d, Options(person="Test"))
@@ -213,3 +213,8 @@ def test_place_gaps_lists_home_filled_stretches():
     assert any(g["start"] == "2023-02-20" and g["filled_as"] == "GB" for g in gaps)   # home-filled tail
     # the Jan 11 - Feb 9 gap is counted as UK because the UK is on both sides; it is still listed, since a trip could hide there
     assert any(g["start"] == "2023-01-11" and g["basis"] == "between" and g["days"] == 30 for g in gaps)
+
+
+def test_events_are_labelled(apple):
+    pages = generate(load(apple), Options(events=[("2024-03-01", "Started new job")]), ["steps_barcode"])
+    assert "Started new job" in pages[0][1] and "steps" in pages[0][1]

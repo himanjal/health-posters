@@ -68,7 +68,8 @@ def _opts_from(form) -> dict:
     return {"person": form.get("person", "").strip()[:40], "units": form.get("units", "imperial"),
             "home": (form.get("home") or "").strip().upper()[:2] or None,
             "overrides": [(a, b, c) for a, b, c in _parse_lines(form.get("overrides", ""), 3)],
-            "chapters": [(n, a, b) for n, a, b in _parse_lines(form.get("chapters", ""), 3)]}
+            "chapters": [(n, a, b) for n, a, b in _parse_lines(form.get("chapters", ""), 3)],
+            "events": [(d, l) for d, l in _parse_lines(form.get("events", ""), 2)]}
 
 
 def _build(jid):
@@ -78,7 +79,8 @@ def _build(jid):
         data = pickle.load(f)
     o = _meta(jid)["options"]
     data = data.with_places(o.get("home"), o.get("overrides"))
-    opts = Options(units=o.get("units", "imperial"), person=o.get("person", ""), chapters=o.get("chapters", []))
+    opts = Options(units=o.get("units", "imperial"), person=o.get("person", ""), chapters=o.get("chapters", []),
+                   events=[tuple(e) for e in o.get("events", [])])
     pages = generate(data, opts)
     out = os.path.join(d, "out")
     shutil.rmtree(out, ignore_errors=True)
@@ -250,6 +252,9 @@ OPTIONS_FORM = """
 {% endfor %}</textarea>
 <label for="chapters">Chapters to compare <small>one per line: name, start, end (default: last 3 years)</small></label>
 <textarea id="chapters" name="chapters" placeholder="Old job, 2021-01-01, 2024-02-29&#10;Travelling, 2024-03-01, 2026-08-31">{% for n,a,b in o.get('chapters',[]) %}{{n}}, {{a}}, {{b}}
+{% endfor %}</textarea>
+<label for="events">Moments to label on timelines <small>one per line: date, label</small></label>
+<textarea id="events" name="events" placeholder="2024-01-15, Left my job&#10;2026-09-14, Moved to NYC">{% for d,l in o.get('events',[]) %}{{d}}, {{l}}
 {% endfor %}</textarea>
 """
 

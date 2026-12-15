@@ -22,6 +22,7 @@ def main(argv=None):
     b.add_argument("--home", default=None, help="ISO country code to fill days with no location, e.g. US")
     b.add_argument("--trip", action="append", default=[], help="start,end,CC  (repeatable)")
     b.add_argument("--chapter", action="append", default=[], help="name,start,end  (repeatable)")
+    b.add_argument("--event", action="append", default=[], help="date,label to mark on timelines  (repeatable)")
     b.add_argument("--only", default="", help="comma list of poster ids")
     b.add_argument("--combined", action="store_true", help="also write all posters into one PDF")
     a = ap.parse_args(argv)
@@ -43,7 +44,7 @@ def main(argv=None):
     data = data.with_places(a.home, split(a.trip))
     for c in catalogue(data):
         print(("✓ " if c["available"] else "– ") + c["title"] + ("" if c["available"] else f"  ({c['reason']})"))
-    opts = Options(units=a.units, person=a.name, chapters=split(a.chapter))
+    opts = Options(units=a.units, person=a.name, chapters=split(a.chapter), events=[tuple(x.split(',', 1)) for x in a.event])
     pages = generate(data, opts, [x for x in a.only.split(",") if x] or None)
     files = write(pages, a.out, formats=tuple(a.formats.split(",")), dpi=a.dpi, progress=progress)
     if a.combined:

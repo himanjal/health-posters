@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from ..geo import REGION_COLORS, _tables, country_name, region
-from .base import (INK, LINE, NIGHT, NLINE, NSUB, SUB, Options, Poster, esc, f0, legend, page, place_info, register, svg)
+from .base import (BG, INK, LINE, NIGHT, NLINE, NSUB, SUB, Options, Poster, esc, f0, legend, page, place_info, register, svg)
 from .core import Chapters
 
 NEON = {"Americas": "#4FB39A", "Europe": "#FF7A45", "South Asia": "#F4C04E", "East & Southeast Asia": "#5EA6E8",
@@ -308,3 +308,69 @@ class TravelArcs(Poster):
         first, last = data.places.index.min(), data.places.index.max()
         return [("travel-arcs", page(opts.kicker(f"{first:%b %Y} – {last:%b %Y} · {len(moves)} routes · {len(stays)} stays"),
                                      "The journey, one arc at a time", "Every move between places, one arc each.", body, foot, dark=True, gap=12))]
+
+
+# ---------------------------------------------------------------- every day, every step
+@register
+class StepsBarcode(Poster):
+    id = "steps_barcode"
+    title = "Every day, every step"
+    description = "Every day as one bar: height is steps, colour is where you were. One row per year, with your moments labelled."
+
+    @classmethod
+    def available(cls, data):
+        return (data.has("steps", 60), "Needs at least 60 days of step counts.")
+
+    @classmethod
+    def render(cls, data, opts):
+        s = data.daily.steps.dropna()
+        years = sorted(set(s.index.year))[-9:]
+        s = s[s.index.year >= years[0]]
+        P = place_info(data).reindex(s.index)
+        cap = float(max(20000, round(s.quantile(0.998), -3)))
+        x0 = 44; cw = (736 - x0) / 366
+        rowh = min(96, 850 / len(years))
+        paths = {}
+        for d, v in s.items():
+            i = years.index(d.year)
+            x = x0 + (d.dayofyear - 1) * cw + cw / 2; base = i * rowh + rowh - 12
+            hgt = min(v, cap) / cap * (rowh - 20)
+            paths.setdefault(P.color.get(d) or REGION_COLORS["Unknown"], []).append(f"M{x:.2f} {base:.1f}v{-hgt:.1f}")
+        bars = "".join(f'<path d="{"".join(v)}" stroke="{c}" stroke-width="{cw*0.82:.2f}" fill="none"/>' for c, v in paths.items())
+        grid = ""
+        for i, y in enumerate(years):
+            base = i * rowh + rowh - 12
+            grid += (f'<text x="0" y="{base:.1f}" font-size="12" font-weight="700" fill="{INK}">{y}</text>'
+                     f'<line x1="{x0}" x2="736" y1="{base+0.5:.1f}" y2="{base+0.5:.1f}" stroke="{LINE}"/>'
+                     f'<text x="0" y="{base-14:.1f}" font-size="8.5" fill="{SUB}">{s[s.index.year == y].sum()/1e6:.1f}M</text>')
+        for m_, lab in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]):
+            grid += f'<text x="{x0 + (pd.Timestamp(2021, m_+1, 1).dayofyear-1)*cw:.1f}" y="{len(years)*rowh+2:.1f}" font-size="9" fill="{SUB}">{lab}</text>'
+        # labels: your moments, plus the biggest day
+        marks = [(pd.Timestamp(d.strip()), l.strip()) for d, l in opts.events if d.strip()]
+        top = s.idxmax()
+        where = P.name.get(top)
+        marks.append((top, f"{s.max():,.0f} steps" + (f" · {where}" if where and where != "Not recorded" else "")))
+        ann, used = "", {}
+        for d, label in sorted(marks):
+            if d.year not in years:
+                continue
+            i = years.index(d.year); base = i * rowh + rowh - 12
+            x = x0 + (d.dayofyear - 1) * cw + cw / 2
+            left = x > 560
+            lane = used.get(i, [])
+            dy = 0 if all(abs(x - px) > 120 for px in lane) else 11
+            lane.append(x); used[i] = lane
+            y1 = base - rowh + 16 + dy
+            ann += (f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{y1:.1f}" y2="{y1+10:.1f}" stroke="{INK}" stroke-width="0.8"/>'
+                    f'<text x="{x - 3 if left else x + 3:.1f}" y="{y1+7:.1f}" text-anchor="{"end" if left else "start"}" font-size="8.5" fill="{INK}" '
+                    f'stroke="{BG}" stroke-width="3" paint-order="stroke">{esc(label)}</text>')
+        regs = sorted(set(P.region.fillna("Unknown")), key=list(REGION_COLORS).index)
+        body = legend(regs) + svg(736, len(years) * rowh + 8, grid + bars + ann, "Daily steps, one bar per day, coloured by region")
+        over = int((s > cap).sum())
+        foot = (f"Each row is a year; the figure above the year is its total. Bars are capped at {cap:,.0f} steps for scale"
+                + (f" ({over} days went higher)" if over else "") + ". "
+                + ("Steps are the higher of Watch and iPhone each day. " if data.source == "apple" else "")
+                + "Colour comes from the recorded location of each day (plus your home country and trips, if set); grey days have none. "
+                + "Labels are the moments you added and the biggest day.")
+        return [("every-day-every-step", page(opts.kicker(f"{len(s):,} days, one bar each"), "Every day, every step",
+                                              "Bar height is that day’s step count. Colour is where I was.", body, foot))]

@@ -24,6 +24,7 @@ uploaded anywhere.
 | **The shape of my day** | A 24-hour radial clock of typical heart rate at each time of day, one loop per chapter/year | Intraday heart rate (Apple Watch) |
 | **A day in each country** | Every day as a dot, grouped by country, sorted by the typical day | Locations in 2+ countries |
 | **How I slept, where** | Typical bedtime to waking in each country, shaded by how often you were asleep at each hour | Sleep in 2+ countries |
+| **Every day, every step** | Every day as one bar (height = steps, colour = where you were), one row per year, with your moments and your biggest day labelled | 60+ days of steps |
 | **The journey, one arc at a time** | Every move between places drawn as arcs, plus every stay listed by year | 3+ places |
 
 A poster whose data is missing is skipped, and the app tells you why.
@@ -65,7 +66,7 @@ healthposters serve              # opens http://127.0.0.1:8765
    - **Garmin:** account.garmin.com → *Data Management* → *Export Your Data*. Garmin emails a zip link.
 2. Choose the file, or paste its path (faster for multi-GB Apple exports).
 3. Optional: your name, units, a **home country** to fill days with no recorded location, **trips** to add by hand
-   (`2018-12-27, 2019-01-14, IN`), and **chapters** to compare (`Old job, 2021-01-01, 2024-02-29`).
+   (`2018-12-27, 2019-01-14, IN`), **chapters** to compare (`Old job, 2021-01-01, 2024-02-29`), and **moments** to label on timelines (`2024-01-15, Left my job`).
 4. Preview, change options and redraw (no re-reading), then download single posters or everything as a zip.
 
 Exports and posters are kept in `~/.healthposters/jobs` (change with `HEALTHPOSTERS_HOME`) until you delete them on the page.
@@ -76,6 +77,7 @@ Exports and posters are kept in `~/.healthposters/jobs` (change with `HEALTHPOST
 healthposters build export.zip -o posters --name Alex --home US \
   --trip 2019-06-01,2019-06-14,IT \
   --chapter "Before,2022-01-01,2023-12-31" --chapter "After,2024-01-01,2025-06-30" \
+  --event "2024-01-15,Left my job" \
   --formats html,pdf,png --dpi 300 --combined
 ```
 

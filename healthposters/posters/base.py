@@ -33,6 +33,7 @@ class Options:
     units: str = "imperial"                 # "imperial" | "metric"
     person: str = ""                        # shown in kickers, e.g. "Himanjal"
     chapters: list[tuple[str, str, str]] = field(default_factory=list)  # (name, start, end) for Chapters
+    events: list[tuple[str, str]] = field(default_factory=list)          # (date, label) moments to mark on timelines
 
     def dist(self, km: float) -> float:
         return km / 1.609344 if self.units == "imperial" else km
