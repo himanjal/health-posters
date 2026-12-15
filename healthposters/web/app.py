@@ -114,6 +114,8 @@ def create_app() -> Flask:
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = None
     os.makedirs(JOBS, exist_ok=True)
+    from . import explore
+    explore.register(app, _job_dir, _meta)
     countries = sorted({c for c in _tables()[0].values() if c}, key=country_name)
 
     @app.get("/")
@@ -138,6 +140,10 @@ def create_app() -> Flask:
             path = os.path.join(d, "upload" + (".zip" if f.filename.lower().endswith(".zip") else os.path.splitext(f.filename)[1]))
             f.save(path)
             name = f.filename
+        elif request.form.get("sample"):
+            from ..demo import make_demo
+            path = make_demo(os.path.join(d, "sample-export.zip"))
+            name = "Sample data (Alex, made up)"
         elif local and os.path.exists(os.path.expanduser(local)):
             path = os.path.expanduser(local)
             name = os.path.basename(path.rstrip("/"))
@@ -236,6 +242,7 @@ def create_app() -> Flask:
 
     @app.post("/jobs/<jid>/delete")
     def delete(jid):
+        explore.forget(jid)
         shutil.rmtree(_job_dir(jid), ignore_errors=True)
         STATE.pop(jid, None)
         return redirect(url_for("index"))
@@ -296,7 +303,7 @@ INDEX = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name
 <label for="path">…or the path to it on this computer <small>(faster for multi-GB exports)</small></label>
 <input type="text" id="path" name="path" placeholder="~/Downloads/export.zip">
 <p class="muted">How to export: on iPhone, Health → your picture → Export All Health Data. On Garmin, account.garmin.com → Data Management → Export Your Data.</p>
-<button type="submit" class="acc">Make my posters</button></div>
+<div class="row"><button type="submit" class="acc">Make my posters</button><button type="submit" name="sample" value="1" class="btn alt" formnovalidate>Try it with sample data</button></div></div>
 <div><h2 style="margin-top:0">2 · Options <small>(change later)</small></h2>{% set o = {} %}""" + OPTIONS_FORM + """</div></form>
 {% if jobs %}<h2>Earlier exports</h2><ul class="clean">{% for jid,m in jobs %}<li><a href="/jobs/{{jid}}">{{ m.get('name','export') }}</a> · {{ m.get('status') }} · {{ (m.get('summary') or {}).get('first_day','') }} – {{ (m.get('summary') or {}).get('last_day','') }}</li>{% endfor %}</ul>{% endif %}
 <p class="muted">v{{version}}</p></div></body></html>"""
@@ -313,7 +320,10 @@ JOB = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="
 {% set s = m.summary %}
 <p class="sub">{{ s.days }} days · {{ s.first_day }} – {{ s.last_day }} · {{ s.nights }} nights of sleep · {{ s.countries }} countries · {{ s.tracks }} GPS activities · from {{ s.source|title }}</p>
 {% if not pw[0] %}<p class="warn">PDF and PNG downloads need Playwright: <code>pip install playwright &amp;&amp; playwright install chromium</code></p>{% endif %}
-<div class="row" style="margin-bottom:18px"><a class="btn acc" href="/jobs/{{jid}}/all.zip?dpi=150">Download all (PDF + PNG)</a><a class="btn alt" href="/jobs/{{jid}}/all.zip?dpi=300">Download all, print quality (300 DPI)</a></div>
+<div class="card" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:18px;background:var(--ink);color:#fff;border:0">
+<div style="flex:1;min-width:260px"><b style="font-size:20px">Explore your data</b><br><span style="opacity:.8">Every poster as a live dashboard: filter by dates, places and weekdays, tune each view, hover for details and click any day to see everything recorded on it.</span></div>
+<a class="btn acc" href="/jobs/{{jid}}/explore">Open the dashboard →</a></div>
+<div class="row" style="margin-bottom:18px"><a class="btn alt" href="/jobs/{{jid}}/all.zip?dpi=150">Download all (PDF + PNG)</a><a class="btn alt" href="/jobs/{{jid}}/all.zip?dpi=300">Download all, print quality (300 DPI)</a></div>
 <div class="grid">{% for p in m.posters %}<div class="tile"><a class="thumb" href="/jobs/{{jid}}/poster/{{p}}.html" target="_blank" aria-label="Open {{p}} full size"><iframe src="/jobs/{{jid}}/poster/{{p}}.html" title="{{p}}" loading="lazy" tabindex="-1"></iframe></a>
 <div class="row"><b style="flex:1">{{ p.replace('-',' ')|capitalize }}</b><a class="btn alt" href="/jobs/{{jid}}/file/{{p}}.pdf">PDF</a><a class="btn alt" href="/jobs/{{jid}}/file/{{p}}.png?dpi=300">PNG</a></div></div>{% endfor %}</div>
 {% set skipped = m.catalogue|selectattr('available','equalto',false)|list %}

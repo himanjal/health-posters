@@ -25,4 +25,4 @@ healthposters = "healthposters.cli:main"
 include = ["healthposters*"]
 
 [tool.setuptools.package-data]
-healthposters = ["data/*.tab"]
+healthposters = ["data/*.tab", "web/static/*"]

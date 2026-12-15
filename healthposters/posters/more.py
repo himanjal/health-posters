@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from ..geo import REGION_COLORS, _tables, country_name, region
-from .base import (BG, INK, LINE, NIGHT, NLINE, NSUB, SUB, Options, Poster, esc, f0, legend, page, place_info, register, svg)
+from .base import (BG, INK, LINE, NIGHT, NLINE, NSUB, SUB, Options, Poster, esc, f0, legend, page, place_info, register, svg, tip)
 from .core import Chapters
 
 NEON = {"Americas": "#4FB39A", "Europe": "#FF7A45", "South Asia": "#F4C04E", "East & Southeast Asia": "#5EA6E8",
@@ -35,6 +35,7 @@ class HeartClock(Poster):
     id = "heart_clock"
     title = "The shape of my day"
     description = "A 24-hour clock of typical heart rate at each time of day, one loop per chapter or year."
+    group = "Heart"
 
     @classmethod
     def available(cls, data):
@@ -102,6 +103,7 @@ class DayByCountry(Poster):
     id = "day_by_country"
     title = "A day in each country"
     description = "Every day as a dot, grouped by country and sorted by the typical day."
+    group = "Places"
     MAXROWS = 36
 
     @classmethod
@@ -136,6 +138,7 @@ class DayByCountry(Poster):
             body += f'<path d="{"".join(f"M{X(a):.1f} {y+j:.1f}h0" for a, j in zip(v, jit))}" stroke="{col}" stroke-opacity="{op}" stroke-width="4.2" stroke-linecap="round" fill="none"/>'
             body += f'<line x1="{X(r["median"]):.1f}" x2="{X(r["median"]):.1f}" y1="{y-rh*0.42:.1f}" y2="{y+rh*0.42:.1f}" stroke="{INK}" stroke-width="2"/>'
             name = country_name(cc) if cc != "??" else "Not recorded"
+            body += f'<rect x="0" y="{y - rh / 2:.1f}" width="{xR:.0f}" height="{rh:.1f}" fill="transparent"' + tip(f"{name} | {int(r['size'])} days · typical {r['median']:,.0f} steps", filt=f"country={cc}") + "/>"
             body += f'<text x="0" y="{y+3.5:.1f}" font-size="10.5" font-weight="600" fill="{INK}">{esc(name)}</text><text x="{xL-8}" y="{y+3.5:.1f}" font-size="9" text-anchor="end" fill="{SUB}">{f0(r["median"])}</text>'
         sv = svg(736, n * rh + 24, ax + body, "Daily steps for every day, grouped by country")
         content = f'<div style="display:flex;gap:16px;font-size:10px;color:{SUB}"><span style="width:{xL-8}px;text-align:right">Median steps/day</span><span>Steps that day →</span></div>' + sv
@@ -152,6 +155,7 @@ class SleepByCountry(Poster):
     id = "sleep_by_country"
     title = "How I slept, where"
     description = "Typical bedtime to waking in each country, with how often you were asleep at each hour."
+    group = "Sleep"
 
     @classmethod
     def available(cls, data):
@@ -180,6 +184,9 @@ class SleepByCountry(Poster):
                 if fr > 0.01:
                     out += f'<rect x="{X(t):.1f}" y="{y-rh*0.3:.1f}" width="{X(t+0.25)-X(t)+0.3:.1f}" height="{rh*0.6:.1f}" fill="{col}" fill-opacity="{fr*0.85:.2f}"/>'
             out += f'<line x1="{X(r.on):.1f}" x2="{X(r.wk):.1f}" y1="{y:.1f}" y2="{y:.1f}" stroke="{col}" stroke-width="5" stroke-linecap="round"/>'
+            from ..metrics import clock as _clk
+            out += (f'<rect x="0" y="{y - rh / 2:.1f}" width="{xR:.0f}" height="{rh:.1f}" fill="transparent"'
+                    + tip(f"{country_name(cc)} · {int(r.n)} nights | typically {_clk(r.on)} → {_clk(r.wk)} | {r.sl:.1f} h asleep", filt=f"country={cc}") + "/>")
             out += f'<text x="0" y="{y+1:.1f}" font-size="11" font-weight="600" fill="{INK}">{esc(country_name(cc))}</text><text x="0" y="{y+12:.1f}" font-size="8.5" fill="{SUB}">{int(r.n)} nights</text>'
             out += f'<text x="{xL-8}" y="{y+4:.1f}" text-anchor="end" font-size="11" font-weight="700" fill="{INK}">{r.sl:.1f}h</text>'
         body = (f'<div style="display:flex;gap:18px;font-size:10px;color:{SUB}"><span style="width:142px;text-align:right">Typical hours asleep</span><span>Shading: share of nights asleep at that hour · line: typical bedtime to wake</span></div>'
@@ -198,6 +205,7 @@ class TravelArcs(Poster):
     id = "travel_arcs"
     title = "The journey, one arc at a time"
     description = "Every move between places drawn as arcs, with every stay listed in order."
+    group = "Places"
 
     @classmethod
     def nodes(cls, data):
@@ -271,12 +279,13 @@ class TravelArcs(Poster):
         placed = []
         for k, n in days.items():
             la, lo, cc, label = info[k]; x, y = X(lo), Y(la); r = 1.6 + math.sqrt(n) * 0.55; col = NEON[region(cc)]
-            nodes += f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r:.1f}" fill="{col}" fill-opacity="0.25"/><circle cx="{x:.1f}" cy="{y:.1f}" r="{max(1.6, r*0.38):.1f}" fill="{col}"/>'
+            nodes += (f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r:.1f}" fill="{col}" fill-opacity="0.25"' + tip(f"{label} | {n} days", filt=f"country={cc}") + "/>"
+                      f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{max(1.6, r*0.38):.1f}" fill="{col}" pointer-events="none"/>')
             if all(abs(x - px) > 70 or abs(y - py) > 13 for px, py in placed):
                 placed.append((x, y))
                 anchor, dx = ("end", -8) if x > MW - 110 else ("start", 8)
                 labels += f'<text x="{x+dx:.1f}" y="{y+3:.1f}" text-anchor="{anchor}" font-size="9.5" fill="#EEF0EA" stroke="{NIGHT}" stroke-width="3" paint-order="stroke">{esc(label)}<tspan fill="{NSUB}" font-size="8"> {n}d</tspan></text>'
-        mapsvg = svg(MW, MH, g + arcs + nodes + labels, "Map of moves between places drawn as arcs")
+        mapsvg = svg(MW, MH, g + arcs + nodes + f'<g pointer-events="none">{labels}</g>', "Map of moves between places drawn as arcs")
         stays = []
         for s0, s1, k in runs:
             cc = info[k][2]
@@ -316,6 +325,7 @@ class StepsBarcode(Poster):
     id = "steps_barcode"
     title = "Every day, every step"
     description = "Every day as one bar: height is steps, colour is where you were. One row per year, with your moments labelled."
+    group = "Movement"
 
     @classmethod
     def available(cls, data):
@@ -364,8 +374,16 @@ class StepsBarcode(Poster):
             ann += (f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{y1:.1f}" y2="{y1+10:.1f}" stroke="{INK}" stroke-width="0.8"/>'
                     f'<text x="{x - 3 if left else x + 3:.1f}" y="{y1+7:.1f}" text-anchor="{"end" if left else "start"}" font-size="8.5" fill="{INK}" '
                     f'stroke="{BG}" stroke-width="3" paint-order="stroke">{esc(label)}</text>')
+        hits = ""
+        if opts.interactive:
+            for d, v in s.items():
+                i = years.index(d.year)
+                x = x0 + (d.dayofyear - 1) * cw
+                nm = P.name.get(d)
+                hits += (f'<rect x="{x:.2f}" y="{i * rowh:.1f}" width="{cw:.2f}" height="{rowh - 12:.1f}" fill="transparent"'
+                         + tip(f"{d:%a %-d %b %Y} | {v:,.0f} steps" + (f" | {nm}" if nm and nm != "Not recorded" else ""), day=d) + "/>")
         regs = sorted(set(P.region.fillna("Unknown")), key=list(REGION_COLORS).index)
-        body = legend(regs) + svg(736, len(years) * rowh + 8, grid + bars + ann, "Daily steps, one bar per day, coloured by region")
+        body = legend(regs) + svg(736, len(years) * rowh + 8, grid + bars + ann + hits, "Daily steps, one bar per day, coloured by region")
         over = int((s > cap).sum())
         foot = (f"Each row is a year; the figure above the year is its total. Bars are capped at {cap:,.0f} steps for scale"
                 + (f" ({over} days went higher)" if over else "") + ". "

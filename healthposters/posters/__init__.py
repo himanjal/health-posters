@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from .base import REGISTRY, Options
-from . import core, more  # noqa: F401  (registers the posters)
+from . import core, more, fitness, rhythms, activity  # noqa: F401  (registers the posters)
 
 
 def catalogue(data) -> list[dict]:
@@ -10,7 +10,8 @@ def catalogue(data) -> list[dict]:
     out = []
     for pid, cls in REGISTRY.items():
         ok, why = cls.available(data)
-        out.append({"id": pid, "title": cls.title, "description": cls.description, "available": bool(ok), "reason": "" if ok else why})
+        out.append({"id": pid, "title": cls.title, "description": cls.description, "group": cls.group,
+                    "available": bool(ok), "reason": "" if ok else why})
     return out
 
 
@@ -25,3 +26,13 @@ def generate(data, opts: Options | None = None, ids: list[str] | None = None) ->
         if ok:
             pages += cls.render(data, opts)
     return pages
+
+
+def render_one(data, opts: Options, pid: str) -> list[tuple[str, str]]:
+    """Render a single poster; raises KeyError for an unknown id and ValueError (with
+    the reason) when this data can't make it."""
+    cls = REGISTRY[pid]
+    ok, why = cls.available(data)
+    if not ok:
+        raise ValueError(why)
+    return cls.render(data, opts)

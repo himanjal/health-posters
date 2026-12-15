@@ -31,7 +31,13 @@ def main(argv=None):
     dg.add_argument("--home", default=None, help="home country code, as set in the app")
     dg.add_argument("--trip", action="append", default=[], help="start,end,CC already added (repeatable)")
     dg.add_argument("--range", default=None, help="only this stretch: START,END")
+    dm = sub.add_parser("demo", help="Write a made-up sample Apple Health export to try the app with")
+    dm.add_argument("out", nargs="?", default="sample-export.zip")
     a = ap.parse_args(argv)
+    if a.cmd == "demo":
+        from .demo import make_demo
+        print("Wrote", make_demo(a.out), "(four years of a fictional person's data)")
+        return
     if a.cmd == "diagnose":
         from .diagnose import diagnose
         split = lambda xs: [tuple(p.strip() for p in x.split(",")) for x in xs]
