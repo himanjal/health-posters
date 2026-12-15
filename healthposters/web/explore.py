@@ -13,7 +13,6 @@ Filters and settings travel as query parameters: ``start``, ``end`` (ISO dates),
 """
 from __future__ import annotations
 
-from ..dates import when as fmt_when
 import os
 import pickle
 import shutil
@@ -22,9 +21,11 @@ import time
 
 import numpy as np
 import pandas as pd
-from flask import abort, jsonify, render_template_string, request, send_file
+from flask import abort, jsonify, make_response, render_template_string, request, send_file
 
+from .. import __version__
 from .. import metrics as M
+from ..dates import when as fmt_when
 from ..geo import country_name
 from ..model import METRICS
 from ..posters import Options, REGISTRY, catalogue
@@ -178,13 +179,32 @@ def day_detail(data, day: pd.Timestamp, opts: Options) -> dict:
     return out
 
 
+ASSET_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+
+
 def register(app, job_dir, meta):
+    @app.get("/assets/<name>")
+    def asset(name):
+        """The dashboard's script and styles, read as package resources: this works the same from
+        source, a wheel, or a packaged app (where a Mac .app keeps data files apart from the code)."""
+        from importlib import resources
+        ext = os.path.splitext(name)[1]
+        if ext not in ASSET_TYPES or "/" in name or "\\" in name:
+            abort(404)
+        f = resources.files("healthposters.web").joinpath("static").joinpath(name)
+        if not f.is_file():
+            abort(404)
+        r = make_response(f.read_bytes())
+        r.headers["Content-Type"] = ASSET_TYPES[ext]
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
     @app.get("/jobs/<jid>/explore")
     def explore(jid):
         m = meta(jid)
         if m.get("status") != "ready":
             return render_template_string('<p>Still working on this export. <a href="/jobs/{{jid}}">Back</a></p>', jid=jid)
-        return render_template_string(EXPLORE, jid=jid, m=m, pw=playwright_ok())
+        return render_template_string(EXPLORE, jid=jid, m=m, pw=playwright_ok(), version=__version__)
 
     @app.get("/jobs/<jid>/api/meta")
     def api_meta(jid):
@@ -277,7 +297,7 @@ def register(app, job_dir, meta):
 EXPLORE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Explore · {{ m.get('name','export') }}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="{{ url_for('static', filename='explore.css') }}"></head>
+<link rel="stylesheet" href="{{ url_for('asset', name='explore.css') }}?v={{ version }}"></head>
 <body data-job="{{ jid }}" data-can-export="{{ 1 if pw[0] else 0 }}">
 <header class="top"><a href="/jobs/{{jid}}" class="back">← Posters &amp; settings</a><b class="name">{{ m.get('name','Your export') }}</b><span class="spacer"></span>
 <span id="scope" class="scope" aria-live="polite"></span><button id="reset" class="ghost" type="button">Clear filters</button></header>
@@ -305,5 +325,5 @@ EXPLORE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 <div id="tip" class="tip" role="tooltip" hidden></div>
 <aside id="day" class="day" hidden aria-label="Day details"><div class="day-head"><button id="day-prev" class="ghost" type="button" aria-label="Previous day">‹</button>
 <h2 id="day-title"></h2><button id="day-next" class="ghost" type="button" aria-label="Next day">›</button><button id="day-close" class="ghost" type="button" aria-label="Close">✕</button></div><div id="day-body"></div></aside>
-<script src="{{ url_for('static', filename='explore.js') }}"></script>
+<script src="{{ url_for('asset', name='explore.js') }}?v={{ version }}"></script>
 </body></html>"""

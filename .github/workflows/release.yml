@@ -55,6 +55,11 @@ jobs:
         run: python packaging/make_icon.py
       - name: Build
         run: pyinstaller packaging/healthposters.spec --noconfirm
+      - name: Launch the built app and use it (sample data, posters, dashboard, PDF via the system Chrome)
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "macOS" ]]; then APP="dist/Health Posters.app/Contents/MacOS/Health Posters"; else APP="dist/Health Posters.exe"; fi
+          python packaging/smoke.py "$APP"
       - name: Package (Mac)
         if: runner.os == 'macOS'
         run: |
