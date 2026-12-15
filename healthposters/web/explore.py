@@ -85,7 +85,7 @@ def apply_filters(data, args):
     except ValueError:
         abort(400, "Dates must look like 2024-01-31.")
     if not (start or end or countries or days != "all"):
-        return data, ""
+        return data, "", ""
     out = data.filter(start, end, countries, days)
     parts = []
     if start or end:
@@ -101,7 +101,9 @@ def apply_filters(data, args):
         parts.append(", ".join(names[:3]) + (f" +{len(names) - 3}" if len(names) > 3 else ""))
     if days != "all":
         parts.append(days)
-    return out, " · ".join(parts)
+    # posters already print their own date range, so their kicker only needs the other filters
+    kick = [x for x in parts[1 if (start or end) else 0:]]
+    return out, " · ".join(parts), " · ".join(kick)
 
 
 def _jsonable(spec, data, cls, opts):
@@ -215,10 +217,10 @@ def register(app, job_dir, meta):
         if pid not in REGISTRY:
             abort(404)
         m = meta(jid)
-        data, scope = apply_filters(load_job_data(jid, job_dir, meta), request.args)
+        data, scope, kick = apply_filters(load_job_data(jid, job_dir, meta), request.args)
         cls = REGISTRY[pid]
         opts = options_for(m, pid, request.args)
-        opts.scope = scope
+        opts.scope = kick
         ok, why = cls.available(data)
         if not ok:
             return jsonify({"id": pid, "available": False, "reason": why, "scope": scope, "params": [], "pages": []})
@@ -246,9 +248,9 @@ def register(app, job_dir, meta):
         if pid not in REGISTRY or fmt not in ("pdf", "png", "html"):
             abort(404)
         m = meta(jid)
-        data, scope = apply_filters(load_job_data(jid, job_dir, meta), request.args)
+        data, scope, kick = apply_filters(load_job_data(jid, job_dir, meta), request.args)
         opts = options_for(m, pid, request.args, interactive=False)
-        opts.scope = scope
+        opts.scope = kick
         cls = REGISTRY[pid]
         ok, why = cls.available(data)
         if not ok:
