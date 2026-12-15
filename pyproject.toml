@@ -9,7 +9,7 @@ description = "Turn an Apple Health or Garmin export into print-ready infographi
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-dependencies = ["pandas>=2.0", "numpy>=1.24", "flask>=2.3"]
+dependencies = ["pandas>=2.0", "numpy>=1.24", "flask>=2.3", "tzdata"]
 
 [project.optional-dependencies]
 render = ["playwright>=1.40"]

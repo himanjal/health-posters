@@ -13,6 +13,8 @@ import zipfile
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from .sun import elevation
+
 HOME = ("America/New_York", 40.73, -73.99)
 TRIPS = [  # start, end, tz, lat, lon, label
     ("2022-06-18", "2022-07-02", "Europe/Rome", 46.54, 11.87, "Dolomites"),
@@ -119,7 +121,14 @@ def make_demo(path: str, seed: int = 7) -> str:
         ex = max(2, rnd.gauss(14 + 30 * fit + (20 if travel else 0) - (12 if injured else 0), 12))
         recs.append(f'<Record type="HKQuantityTypeIdentifierActiveEnergyBurned" sourceName="{W}" unit="Cal" startDate="{_ts(ldt(12))}" endDate="{_ts(ldt(13))}" value="{kcal:.0f}"/>')
         recs.append(f'<Record type="HKQuantityTypeIdentifierAppleExerciseTime" sourceName="{W}" unit="min" startDate="{_ts(ldt(18))}" endDate="{_ts(ldt(19))}" value="{ex:.0f}"/>')
-        recs.append(f'<Record type="HKQuantityTypeIdentifierTimeInDaylight" sourceName="{W}" unit="min" startDate="{_ts(ldt(12))}" endDate="{_ts(ldt(13))}" value="{max(5, rnd.gauss(55 + 35 * season + (90 if travel else 0), 25)):.0f}"/>')
+        # time in daylight: a few spells outdoors, only while the sun is up where Alex is
+        for _ in range(rnd.randint(2, 6) + (3 if travel else 0)):
+            t_a = ldt(0) + timedelta(minutes=rnd.uniform(6.5 * 60, 20 * 60))
+            mins = rnd.uniform(3, 25)
+            tm = t_a.timestamp() / 60
+            if elevation(tm, la, lo) > 3 and elevation(tm + mins, la, lo) > 3:
+                recs.append(f'<Record type="HKQuantityTypeIdentifierTimeInDaylight" sourceName="{W}" unit="min" startDate="{_ts(t_a)}" '
+                            f'endDate="{_ts(t_a + timedelta(minutes=mins))}" value="{mins:.0f}"/>')
         stand = max(4, min(16, round(rnd.gauss(11 + (1 if travel else 0), 1.8))))
         for h in range(7, 23):   # stand hours start on the local hour
             v = "Stood" if rnd.random() < stand / 16 else "Idle"

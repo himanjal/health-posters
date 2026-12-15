@@ -20,6 +20,7 @@ import pandas as pd
 
 from ..geo import tz_country
 from ..model import HealthData, Track, workout_kind
+from ..geo import tzinfo_for
 
 # Apple type -> (daily column, aggregation)
 SUM_TYPES = {
@@ -115,11 +116,9 @@ def _local(s: str | None, tz: str | None):
         t = datetime.strptime(s, TS)
     except ValueError:
         return None
-    if tz:
-        try:
-            t = t.astimezone(ZoneInfo(tz))
-        except Exception:
-            pass
+    z = tzinfo_for(tz)
+    if z is not None:
+        t = t.astimezone(z)
     return t.replace(tzinfo=None)
 
 
@@ -143,6 +142,7 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     rings, profile = [], {}
     other_tz = defaultdict(lambda: defaultdict(int))     # date -> {tz: count} from non-sleep records
     stand_min = defaultdict(lambda: defaultdict(int))    # utc ordinal -> {minute past the UTC hour: count}
+    daylight = []                                        # (UTC minute start, end) of time-in-daylight records
     total = src.zip.getinfo(src.xml).file_size if src.zip else os.path.getsize(src.xml)
     fh = src.open_xml()
     counter = _CountingReader(fh)
@@ -183,6 +183,12 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
                     if t in SUM_TYPES:
                         src_name = el.get("sourceName", "")
                         sums[col][(_day(el.get("startDate")), src_name)] += v
+                        if col == "daylight_min":
+                            try:
+                                a, b = _utc(el.get("startDate", "")), _utc(el.get("endDate", ""))
+                                daylight.append((a[0] * 1440 + a[1], b[0] * 1440 + b[1]))
+                            except (ValueError, IndexError):
+                                pass
                         if t == STEPS:
                             try:
                                 od, mins, _ = _utc(el.get("startDate", ""))
@@ -293,6 +299,9 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
             [{"date": pd.Timestamp(_date.fromordinal(od)), "minute": max(c, key=c.get), "n": sum(c.values()),
               "share": max(c.values()) / sum(c.values())} for od, c in stand_min.items()]).set_index("date").sort_index()
     data.sleep_hourly = _sleep_hourly(sleep)
+    if daylight:
+        D = np.array(daylight, dtype=np.int64) - 719163 * 1440      # ordinal minutes -> minutes since 1970
+        data.daylight = pd.DataFrame({"t0": D[:, 0], "t1": D[:, 1]}).drop_duplicates().sort_values("t0").reset_index(drop=True)
     if rings:
         R = pd.DataFrame(rings)
         R["date"] = pd.to_datetime(R["date"], errors="coerce")
@@ -301,7 +310,17 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     data.workouts = _workouts(workouts)
     # ----- nights & places -----
     progress("Working out sleep and places", 0.88)
-    data.nights, data.places, data.sleep_segments = _nights(sleep)
+    data.nights, night_pl, data.sleep_segments = _nights(sleep)
+    data.places = night_pl[night_pl["country"].notna()] if not night_pl.empty else night_pl
+    # time zones that name no country (fixed offsets like GMT+0530, Etc/GMT-8) still give the exact UTC offset
+    exact = {}
+    if not night_pl.empty:
+        for d, tz in night_pl.loc[night_pl["country"].isna(), "tz"].items():
+            exact[d] = tz
+    for day, c in other_tz.items():
+        tz = max(c, key=c.get)
+        if not tz_country(tz):
+            exact.setdefault(pd.Timestamp(day), tz)
     if not data.nights.empty and "measure" in data.nights and (data.nights["measure"] == "in bed").any():
         n_ib = int((data.nights["measure"] == "in bed").sum())
         data.notes.append(f"{n_ib} nights had only time in bed (iPhone Bedtime or an older watch), not detected sleep; "
@@ -315,6 +334,14 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
         data.notes.append("No GPS routes found in the export.")
     data.places = _more_places(data.places, other_tz, data.tracks)
     from .. import clock
+    offs = {d: clock.tz_offset(tz, d) for d, tz in exact.items()}
+    offs = {d: o for d, o in offs.items() if o is not None}
+    if offs:
+        data.utc_offset = pd.Series(offs).sort_index()
+        n = data.fill_by_offset()
+        if n:
+            data.notes.append(f"{n} days were placed by a time zone that gives only a UTC offset (like GMT+05:30), "
+                              "matched to the country before or after.")
     n, rep = clock.fill(data)
     if n:
         data.notes.append(f"{n} days between two recorded countries were placed by the rhythm of your day (when you move and sleep, in UTC).")
@@ -436,12 +463,11 @@ def _nights(sleep):
             st, en = datetime.strptime(s, TS), datetime.strptime(e, TS)
         except ValueError:
             continue
-        if tz:
-            try:
-                z = ZoneInfo(tz)
-                st, en = st.astimezone(z), en.astimezone(z)
-            except Exception:
-                tz = None
+        z = tzinfo_for(tz)
+        if z is not None:
+            st, en = st.astimezone(z), en.astimezone(z)
+        else:
+            tz = None
         rows.append((st.replace(tzinfo=None), en.replace(tzinfo=None), tz, kind))
     df = pd.DataFrame(rows, columns=["t0", "t1", "tz", "kind"])
     df = df[df["t1"] > df["t0"]]
@@ -468,8 +494,7 @@ def _nights(sleep):
     # place of each night -> the day it starts (any sleep record with a time zone counts)
     pl = allg[allg.tz.notna()][["tz"]].copy()
     pl["country"] = pl.tz.map(tz_country)
-    pl = pl[pl.country.notna()]
-    pl["how"] = "time zone of sleep"
+    pl["how"] = "time zone of sleep"        # rows without a country still give the night's UTC offset
     g = allg[(allg.asleep_h >= 2) & (allg.asleep_h < 15)].copy()
     g["onset_h"] = (g.onset - g.index).dt.total_seconds() / 3600
     g["wake_h"] = (g.wake - g.index).dt.total_seconds() / 3600

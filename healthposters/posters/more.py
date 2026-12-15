@@ -10,6 +10,7 @@ import pandas as pd
 from ..geo import REGION_COLORS, _tables, country_name, region
 from .base import (BG, INK, LINE, NIGHT, NLINE, NSUB, SUB, Options, Poster, esc, f0, legend, page, place_info, register, svg, tip)
 from .core import Chapters
+from ..geo import tzinfo_for
 
 NEON = {"Americas": "#4FB39A", "Europe": "#FF7A45", "South Asia": "#F4C04E", "East & Southeast Asia": "#5EA6E8",
         "Middle East & Africa": "#C08BD6", "Oceania": "#E77BA0", "Unknown": "#5B6870"}
@@ -24,7 +25,7 @@ def _offset_hours(tz: str | None, day: pd.Timestamp) -> float | None:
     if not tz:
         return None
     try:
-        return ZoneInfo(tz).utcoffset((day + pd.Timedelta(hours=12)).to_pydatetime()).total_seconds() / 3600
+        return tzinfo_for(tz).utcoffset((day + pd.Timedelta(hours=12)).to_pydatetime()).total_seconds() / 3600
     except Exception:
         return None
 

@@ -7,6 +7,7 @@ domain). Coordinates are matched against bundled country borders (Natural Earth
 from __future__ import annotations
 
 import math
+import re
 from functools import lru_cache
 from importlib import resources
 
@@ -63,10 +64,76 @@ def _parse_iso6709(s: str) -> tuple[float, float]:
     return conv(la, 2), conv(lo, 3)
 
 
+_FIXED = re.compile(r"^(?:GMT|UTC)?\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?$")
+
+
+def tz_fixed_offset(tz: str | None) -> float | None:
+    """'GMT+0530', 'UTC+5:30', '+05:30', 'GMT-3' -> hours east of UTC; None if not a fixed offset."""
+    if not tz:
+        return None
+    m = _FIXED.match(tz.strip().upper())
+    if not m:
+        return None
+    h = int(m.group(2)) + int(m.group(3) or 0) / 60
+    return h if m.group(1) == "+" else -h
+
+
+def tzinfo_for(tz: str | None):
+    """A tzinfo for an IANA name or a fixed offset, or None."""
+    if not tz:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(tz.strip())
+    except Exception:
+        pass
+    o = tz_fixed_offset(tz)
+    if o is None:
+        return None
+    from datetime import timedelta, timezone
+    return timezone(timedelta(minutes=round(o * 60)))
+
+
+def _tz_bytes(tz: str) -> bytes | None:
+    """The compiled zone file, from the tzdata package or the system database."""
+    import os
+    try:
+        import tzdata  # type: ignore
+        p = resources.files("tzdata.zoneinfo").joinpath(*tz.split("/"))
+        if p.is_file():
+            return p.read_bytes()
+    except Exception:
+        pass
+    for root in ("/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo"):
+        f = os.path.join(root, tz)
+        if os.path.isfile(f):
+            try:
+                with open(f, "rb") as fh:
+                    return fh.read()
+            except OSError:
+                pass
+    return None
+
+
+@lru_cache(None)
+def _alias_country(tz: str) -> str | None:
+    """Country of an old or alias zone name (e.g. Asia/Ujung_Pandang), found by
+    matching its zone file against the zones of every country."""
+    b = _tz_bytes(tz)
+    if not b:
+        return None
+    hits = {cc for z, cc in _tables()[0].items() if cc and _tz_bytes(z) == b}
+    return hits.pop() if len(hits) == 1 else None
+
+
 def tz_country(tz: str | None) -> str | None:
     if not tz:
         return None
-    return _tables()[0].get(tz)
+    tz = tz.strip()
+    cc = _tables()[0].get(tz)
+    if cc is None and tz not in _tables()[0] and "/" in tz and not tz.startswith("Etc/"):
+        cc = _alias_country(tz)
+    return cc
 
 
 def country_name(cc: str | None) -> str:

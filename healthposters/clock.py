@@ -15,8 +15,13 @@ at least ``TARGET`` of them, at a confidence threshold chosen by that test.
 
 Apple Watch stand hours add an exact signal: they start on the hour of the
 *local* clock, so in India (UTC+5:30) they start at half past the UTC hour, in
-Nepal (UTC+5:45) at a quarter past. That is used when the same test shows it
-holds on your own days in such zones.
+Nepal (UTC+5:45) at a quarter past.
+
+Daylight logged by the watch is a physical check (see sun.py): it rules out any
+country where the sun was down at that moment.
+
+Each signal is tested on your days with a known place first, and used only if
+it holds there.
 """
 from __future__ import annotations
 
@@ -25,9 +30,9 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+from .geo import tzinfo_for
 
 ACTIVE_STEPS = 30        # steps in an hour that count as up and about
-ASLEEP_MIN = 30          # minutes asleep in an hour that count as asleep
 MIN_HOURS = 20           # hours of the local day the data must cover
 MIN_ACTIVE = 3           # active hours a day needs to show a rhythm
 MIN_GAP_H = 2.0          # clocks closer than this can't be told apart
@@ -39,7 +44,7 @@ OFFSETS = np.arange(-12, 15)   # whole-hour offsets tried when reading a day fre
 @lru_cache(maxsize=None)
 def tz_offset(tz: str, day: pd.Timestamp) -> float | None:
     try:
-        return ZoneInfo(tz).utcoffset((pd.Timestamp(day) + pd.Timedelta(hours=12)).to_pydatetime()).total_seconds() / 3600
+        return tzinfo_for(tz).utcoffset((pd.Timestamp(day) + pd.Timedelta(hours=12)).to_pydatetime()).total_seconds() / 3600
     except Exception:
         return None
 
@@ -66,16 +71,17 @@ def fmt_offset(off: float) -> str:
 
 
 class Clock:
-    """Hour-by-hour activity and sleep in UTC, read against a person's usual day."""
+    """Hour-by-hour steps in UTC, read against a person's usual day."""
 
     def __init__(self, data):
-        sh, sl = data.steps_hourly, data.sleep_hourly
-        idx = [x.index for x in (sh, sl) if not x.empty]
-        self.ok = bool(idx) and not sh.empty
+        sh = data.steps_hourly
+        self.ok = not sh.empty
+        st = data.stand_minute
+        self.stand = st[(st["n"] >= 6) & (st["share"] >= 0.8)]["minute"] if not st.empty else pd.Series(dtype=float)
+        self.q = None
         if not self.ok:
             return
-        lo = min(i.min() for i in idx) - pd.Timedelta(days=2)
-        hi = max(i.max() for i in idx) + pd.Timedelta(days=2)
+        lo, hi = sh.index.min() - pd.Timedelta(days=2), sh.index.max() + pd.Timedelta(days=2)
         self.base = lo
         n = (hi - lo).days + 1
         self.act = np.zeros(n * 24, dtype=bool)
@@ -84,70 +90,103 @@ class Clock:
         vals = sh.reindex(columns=range(24)).to_numpy(dtype=float).ravel()
         self.pres[rows] = True                       # a day with any step records covers all its hours
         self.act[rows] = np.nan_to_num(vals) >= ACTIVE_STEPS
-        self.slp = np.zeros(n * 24, dtype=bool)
-        self.spres = np.zeros(n * 24, dtype=bool)
-        if not sl.empty:
-            rows = ((sl.index - lo).days.to_numpy()[:, None] * 24 + np.arange(24)).ravel()
-            self.slp[rows] = sl.reindex(columns=range(24)).to_numpy(dtype=float).ravel() >= ASLEEP_MIN
-            self.spres[rows] = True
-        st = data.stand_minute
-        self.stand = st[(st["n"] >= 6) & (st["share"] >= 0.8)]["minute"] if not st.empty else pd.Series(dtype=float)
-        self.q = None
 
-    # ----- features -----
     def _take(self, days: pd.DatetimeIndex, offs: np.ndarray):
         t0 = (days - self.base).days.to_numpy() * 24 - np.round(offs).astype(int)
         ix = t0[:, None] + np.arange(24)
         ok = (ix >= 0) & (ix < len(self.act))
         ix = np.clip(ix, 0, len(self.act) - 1)
         pres = self.pres[ix] & ok
-        sp = self.spres[ix] & ok
-        return self.act[ix] & pres, pres, self.slp[ix] & sp, sp
+        return self.act[ix] & pres, pres
 
     def usable(self, days, offs) -> np.ndarray:
-        a, p, _, _ = self._take(days, offs)
+        a, p = self._take(days, np.broadcast_to(np.asarray(offs, dtype=float), (len(days),)))
         return (p.sum(1) >= MIN_HOURS) & (a.sum(1) >= MIN_ACTIVE)
 
     def fit(self, days: pd.DatetimeIndex, offs: np.ndarray):
         """Learn the usual local day (weekdays and weekends apart) from days whose clock is known."""
-        a, p, s, sp = self._take(days, offs)
+        a, p = self._take(days, offs)
         we = np.asarray(days.weekday >= 5)
         q = {}
         for k, m in (("wd", ~we), ("we", we)):
             if m.sum() < 10:
                 m = np.ones_like(we)
-            q[k] = ((a[m].sum(0) + 1) / (p[m].sum(0) + 2), (s[m].sum(0) + 1) / (sp[m].sum(0) + 2))
-        self.q = {k: (np.clip(x, 0.03, 0.97), np.clip(y, 0.03, 0.97)) for k, (x, y) in q.items()}
+            q[k] = np.clip((a[m].sum(0) + 1) / (p[m].sum(0) + 2), 0.03, 0.97)
+        self.q = q
 
     def ll(self, days: pd.DatetimeIndex, offs) -> np.ndarray:
-        """How well each day fits its usual rhythm if lived at the given UTC offset (log-likelihood)."""
+        """How well each day fits the usual rhythm if lived at the given UTC offset (log-likelihood)."""
         offs = np.broadcast_to(np.asarray(offs, dtype=float), (len(days),))
-        a, p, s, sp = self._take(days, offs)
+        a, p = self._take(days, offs)
         we = np.asarray(days.weekday >= 5)[:, None]
-        qa = np.where(we, self.q["we"][0], self.q["wd"][0])
-        qs = np.where(we, self.q["we"][1], self.q["wd"][1])
-        la = np.where(a, np.log(qa), np.log1p(-qa)) * p
-        ls = np.where(s, np.log(qs), np.log1p(-qs)) * sp
-        return la.sum(1) + ls.sum(1)
+        q = np.where(we, self.q["we"], self.q["wd"])
+        return (np.where(a, np.log(q), np.log1p(-q)) * p).sum(1)
 
     def free(self, days: pd.DatetimeIndex):
-        """Best whole-hour offset for each day, and its lead over the next best more than 2 h away."""
+        """Best whole-hour offset for each day, and its lead over the best one more than 2 h away."""
         L = np.stack([self.ll(days, np.full(len(days), o)) for o in OFFSETS], axis=1)
         best = L.argmax(1)
         far = np.abs(OFFSETS[None, :] - OFFSETS[best][:, None]) > 2
         lead = L.max(1) - np.where(far, L, -np.inf).max(1)
         return OFFSETS[best].astype(float), lead, L.max(1)
 
-    def stand_on(self, days) -> pd.Series:
-        return self.stand.reindex(days)
+    def stand_on(self, days) -> np.ndarray:
+        return self.stand.reindex(days).to_numpy(dtype=float)
+
+
+class Sun:
+    """Time-in-daylight records, grouped by UTC date, tested against where the sun was up."""
+
+    def __init__(self, data):
+        D = data.daylight
+        self.ok = D is not None and not D.empty
+        if self.ok:
+            mid = (D["t0"] + D["t1"]) // 2
+            self.day = pd.to_datetime(mid, unit="m").dt.normalize().to_numpy()
+            self.t0, self.t1 = D["t0"].to_numpy(dtype=float), D["t1"].to_numpy(dtype=float)
+        self._cache = {}
+
+    def _sel(self, d):
+        return np.flatnonzero(self.day == np.datetime64(pd.Timestamp(d)))
+
+    def count(self, days) -> np.ndarray:
+        if not self.ok:
+            return np.zeros(len(days), dtype=int)
+        c = pd.Series(self.day).value_counts()
+        return c.reindex(pd.DatetimeIndex(days)).fillna(0).astype(int).to_numpy()
+
+    def impossible(self, days, cc: str) -> np.ndarray:
+        """Daylight records on each day that couldn't have been in ``cc`` (sun down everywhere there)."""
+        from .sun import possible
+        out = np.zeros(len(days), dtype=int)
+        if not self.ok:
+            return out
+        for i, d in enumerate(pd.DatetimeIndex(days)):
+            key = (d, cc)
+            if key not in self._cache:
+                ix = self._sel(d)
+                self._cache[key] = int((~possible(self.t0[ix], self.t1[ix], cc)).sum()) if len(ix) else 0
+            out[i] = self._cache[key]
+        return out
+
+    def records(self, start, end, k: int = 40):
+        """Up to ``k`` daylight records between two dates, spread over the time of day."""
+        if not self.ok:
+            return np.array([]), np.array([])
+        a, b = np.datetime64(pd.Timestamp(start)), np.datetime64(pd.Timestamp(end))
+        ix = np.flatnonzero((self.day >= a) & (self.day <= b))
+        if len(ix) > k:
+            tod = np.mod(self.t0[ix], 1440)
+            ix = ix[np.argsort(tod)][np.linspace(0, len(ix) - 1, k).astype(int)]   # earliest and latest kept
+        return self.t0[ix], self.t1[ix]
 
 
 def _known(data) -> pd.DataFrame:
     """Days with a recorded time zone (not filled in), with their UTC offset; travel days left out."""
     pl = data.places
     if pl.empty or "tz" not in pl:
-        return pd.DataFrame(columns=["tz", "off"])
-    k = pl[pl["tz"].notna()][["tz", "country"]].copy()
+        return pd.DataFrame(columns=["tz", "country", "off"])
+    k = pl[pl["tz"].notna() & pl["country"].notna()][["tz", "country"]].copy()
     k["off"] = [tz_offset(z, d) for z, d in zip(k["tz"], k.index)]
     k = k[k["off"].notna()]
     prev, nxt = k["off"].shift(1), k["off"].shift(-1)
@@ -155,57 +194,100 @@ def _known(data) -> pd.DataFrame:
     return k[steady]
 
 
-def validate(clock: Clock, known: pd.DataFrame) -> dict:
-    """Test the clock on known days: learn the usual day from half of them, then for each
-    day in the other half compare its true offset with every other offset you've lived in
-    (2+ hours away). Picks the smallest lead that is right ``TARGET`` of the time."""
-    rep = {"days": 0, "threshold": None, "precision": None, "coverage": None, "stand": None}
-    if not clock.ok or len(known) < MIN_TEST_DAYS:
+def stand_fits(minute: float, offsets, proven: bool) -> bool | None:
+    """Do stand hours starting ``minute`` past the UTC hour fit any of these UTC offsets?
+    A minute that isn't 0 can only come from a local clock off the whole hour, so it is
+    always meaningful; 0 means something only once proven on your own days. None = no evidence."""
+    if minute is None or np.isnan(minute) or (minute == 0 and not proven):
+        return None
+    return any(stand_minute_for(o) == int(minute) for o in offsets)
+
+
+def validate(clock: Clock, sun: Sun, known: pd.DataFrame) -> dict:
+    """Test every signal on days whose place is known, before using it on days that aren't.
+
+    Rhythm: learn the usual day from half of the known days; on the other half compare the
+    true offset with every other offset you've lived in (2+ hours away) and pick the smallest
+    lead that is right ``TARGET`` of the time. Also check how close a free reading gets.
+    Stand hours: do they start on the local hour? Daylight: is it ever logged where the sun was down?"""
+    rep = {"days": 0, "threshold": None, "precision": None, "coverage": None, "free_lead": None,
+           "stand": None, "sun": None}
+    if len(known) < MIN_TEST_DAYS:
         return rep
-    days = pd.DatetimeIndex(known.index)
-    offs = known["off"].to_numpy(dtype=float)
-    use = clock.usable(days, offs)
-    days, offs = days[use], offs[use]
-    rep["days"] = int(len(days))
-    lived = np.unique(np.round(offs * 4) / 4)
-    if len(days) < MIN_TEST_DAYS:
-        return rep
-    fold = (days.isocalendar().week.to_numpy() % 2).astype(bool)
-    margins = []
-    for f in (False, True):
-        tr, te = fold != f, fold == f
-        if tr.sum() < 30 or te.sum() == 0:
-            continue
-        clock.fit(days[tr], offs[tr])
-        lt = clock.ll(days[te], offs[te])
-        rivals = list(lived) + [o for o in (offs[te].mean() + 3, offs[te].mean() - 3, offs[te].mean() + 6, offs[te].mean() - 6)]
-        for r in rivals:
-            far = np.abs(offs[te] - r) >= MIN_GAP_H
-            if far.any():
-                margins.append(lt[far] - clock.ll(days[te][far], np.full(far.sum(), r)))
-    clock.fit(days, offs)
-    if margins:
-        m = np.concatenate(margins)
-        for th in (2, 3, 4, 5, 6, 8, 10, 12, 15, 20):
-            right, wrong = (m > th).sum(), (m < -th).sum()
-            # right often enough, and sure often enough to be worth using (a handful of lucky calls proves nothing)
-            if right >= 50 and (right + wrong) >= 0.1 * len(m) and right / (right + wrong) >= TARGET:
-                rep.update(threshold=float(th), precision=float(right / (right + wrong)),
-                           coverage=float((right + wrong) / len(m)))
-                break
-    # stand hours: do they start on the local hour, on your own days in zones that aren't whole hours?
+    rep["days"] = int(len(known))
+    # ----- rhythm -----
+    if clock.ok:
+        days = pd.DatetimeIndex(known.index)
+        offs = known["off"].to_numpy(dtype=float)
+        use = clock.usable(days, offs)
+        days, offs = days[use], offs[use]
+        rep["rhythm_days"] = int(len(days))
+        if len(days) >= MIN_TEST_DAYS:
+            lived = np.unique(np.round(offs * 4) / 4)
+            fold = (days.isocalendar().week.to_numpy() % 2).astype(bool)
+            margins, reads = [], []
+            for f in (False, True):
+                tr, te = fold != f, fold == f
+                if tr.sum() < 30 or te.sum() == 0:
+                    continue
+                clock.fit(days[tr], offs[tr])
+                lt = clock.ll(days[te], offs[te])
+                m0 = offs[te].mean()
+                for r in list(lived) + [m0 + 3, m0 - 3, m0 + 6, m0 - 6]:
+                    far = np.abs(offs[te] - r) >= MIN_GAP_H
+                    if far.any():
+                        margins.append(lt[far] - clock.ll(days[te][far], np.full(far.sum(), r)))
+                fb, lead, _ = clock.free(days[te])
+                d = np.abs(((fb - offs[te]) + 12) % 24 - 12)
+                reads.append(np.stack([lead, d <= 1.5], axis=1))
+            clock.fit(days, offs)
+            if margins:
+                m = np.concatenate(margins)
+                for th in (2, 3, 4, 5, 6, 8, 10, 12, 15, 20):
+                    right, wrong = (m > th).sum(), (m < -th).sum()
+                    # right often enough, and sure often enough to be worth using (a handful of lucky calls proves nothing)
+                    if right >= 50 and (right + wrong) >= 0.1 * len(m) and right / (right + wrong) >= TARGET:
+                        rep.update(threshold=float(th), precision=float(right / (right + wrong)), coverage=float((right + wrong) / len(m)))
+                        break
+            if reads:
+                R = np.concatenate(reads)
+                for L in (2, 4, 6, 8, 10, 15, 20, 30):
+                    sel = R[:, 0] > L
+                    if sel.sum() >= 30 and sel.mean() >= 0.2 and R[sel, 1].mean() >= 0.9:
+                        rep.update(free_lead=float(L), free_acc=float(R[sel, 1].mean()))
+                        break
+    # ----- stand hours -----
     st = clock.stand_on(pd.DatetimeIndex(known.index))
-    have = st.notna()
+    have = ~np.isnan(st)
     if have.any():
         exp = np.array([stand_minute_for(o) for o in known["off"]])
-        agree = st[have].to_numpy() == exp[have.to_numpy()]
-        odd = exp[have.to_numpy()] != 0
+        agree = st[have] == exp[have]
+        odd = exp[have] != 0
         rep["stand"] = {"days": int(have.sum()), "agree": float(agree.mean()),
                         "odd_days": int(odd.sum()), "odd_agree": float(agree[odd].mean()) if odd.any() else None}
+    # ----- daylight -----
+    if sun.ok:
+        n = sun.count(known.index)
+        k = known[n > 0]
+        if len(k):
+            bad = np.array([sun.impossible([d], cc)[0] for d, cc in zip(k.index, k["country"])])
+            rep["sun"] = {"days": int(len(k)), "false_reject": float((bad >= SUN_MIN).mean())}
     return rep
 
 
-def _neighbour_offset(data, known_all: pd.DataFrame, cc: str, day: pd.Timestamp, side_tz: str | None):
+SUN_MIN = 2              # daylight records where the sun was down that rule a country out for a day
+
+
+def flags(rep: dict) -> dict:
+    s = rep.get("stand") or {}
+    sn = rep.get("sun") or {}
+    return {"rhythm": rep.get("threshold") is not None,
+            "free": rep.get("free_lead") is not None,
+            "stand": bool(s.get("odd_days", 0) >= 5 and (s.get("odd_agree") or 0) >= 0.95 and s.get("agree", 0) >= 0.95),
+            "sun": bool(sn.get("days", 0) >= 30 and sn.get("false_reject", 1) <= 0.01)}
+
+
+def _neighbour_offset(known_all: pd.DataFrame, cc: str, day: pd.Timestamp, side_tz) -> float | None:
     """UTC offset of the place on one side of a gap: its own time zone if recorded, else the
     country's only offset, else the zone you were last recorded in for that country."""
     if isinstance(side_tz, str):
@@ -223,85 +305,94 @@ def _neighbour_offset(data, known_all: pd.DataFrame, cc: str, day: pd.Timestamp,
 
 
 def fill(data, known: pd.DataFrame | None = None) -> tuple[int, dict]:
-    """Fill unknown days between two recorded countries whose clocks differ, from the
-    rhythm of those days (and stand hours, where they prove reliable). Also stores each
-    day's freely read clock in ``data.clock`` for hints. Returns (days filled, test report)."""
-    clock = Clock(data)
-    if not clock.ok or data.places.empty:
+    """Place unknown days between two recorded countries, and mark days that can't have been
+    in the country around them. Uses only the signals that passed ``validate`` on your own days:
+
+    - stand hours whose minute fits one side's clock and not the other;
+    - daylight logged when the sun was down in one side and up in the other;
+    - the rhythm of your day, when the two clocks differ by 2+ hours.
+
+    Returns (days placed, test report). Also stores each day's freely read clock in ``data.clock``
+    and the countries ruled out per day in ``data.not_here``."""
+    clock, sun = Clock(data), Sun(data)
+    if data.places.empty or not (clock.ok or sun.ok or not clock.stand.empty):
         return 0, {"days": 0}
     known = _known(data) if known is None else known
-    rep = validate(clock, known)
-    if clock.q is None:
-        return 0, rep
+    rep = validate(clock, sun, known)
+    F = flags(rep)
+    rep["used"] = F
     allk = data.places[data.places["tz"].notna()] if "tz" in data.places else data.places.iloc[0:0]
-    allk = allk.assign(off=[tz_offset(z, d) for z, d in zip(allk["tz"], allk.index)])
 
-    # every day's clock, read freely (for hints and the diagnose report)
     days = data.daily.index
     if len(days):
-        best, lead, _ = clock.free(days)
-        st = clock.stand_on(days)
-        data.clock = pd.DataFrame({"offset": best, "lead": lead, "stand_minute": st.to_numpy(),
-                                   "usable": clock.usable(days, best)}, index=days)
+        cols = {"stand_minute": clock.stand_on(days), "daylight": sun.count(days)}
+        if clock.ok and clock.q is not None:
+            best, lead, _ = clock.free(days)
+            cols.update(offset=best, lead=lead, usable=clock.usable(days, best))
+        data.clock = pd.DataFrame(cols, index=days)
 
-    th = rep.get("threshold")
-    s = rep.get("stand") or {}
-    stand_ok = bool(s.get("odd_days", 0) >= 5 and (s.get("odd_agree") or 0) >= 0.95 and s.get("agree", 0) >= 0.95)
-    stand_seen = bool(s.get("days", 0) >= 30 and s.get("agree", 0) >= 0.95)
-    rep["stand_used"] = stand_ok
-    rep["rhythm_used"] = th is not None
-    if th is None and not stand_ok:
-        return 0, rep
-
-    known_c = data.country_by_day()
-    known_tz = data.country_by_day(col="tz") if "tz" in data.places else pd.Series(index=known_c.index, dtype=object)
-    miss = known_c.isna()
+    direct = data.places["country"].reindex(days)
+    tzs = data.places["tz"].reindex(days) if "tz" in data.places else pd.Series(index=days, dtype=object)
+    miss = direct.isna()
     run_id = (miss != miss.shift()).cumsum()
-    filled = 0
-    for _, idx in known_c[miss].groupby(run_id[miss]).groups.items():
-        a, b = idx.min(), idx.max()
-        before = known_c[:a - pd.Timedelta(days=1)].dropna()
-        after = known_c[b + pd.Timedelta(days=1):].dropna()
-        if not len(before) or not len(after):
-            continue
-        ca, cb = before.iat[-1], after.iat[0]
-        if ca == cb:
-            continue
+    th = rep.get("threshold")
+    filled, ruled_out = 0, {}
+    for _, idx in direct[miss].groupby(run_id[miss]).groups.items():
         gap = pd.DatetimeIndex(idx)
-        oa = np.array([_neighbour_offset(data, allk, ca, d, known_tz.get(before.index[-1])) for d in gap], dtype=float)
-        ob = np.array([_neighbour_offset(data, allk, cb, d, known_tz.get(after.index[0])) for d in gap], dtype=float)
+        before = direct[:gap[0] - pd.Timedelta(days=1)].dropna()
+        after = direct[gap[-1] + pd.Timedelta(days=1):].dropna()
+        ca = before.iat[-1] if len(before) else None
+        cb = after.iat[0] if len(after) else None
+        sides = [c for c in dict.fromkeys([ca, cb]) if c]
+        if not sides:
+            continue
+        side_tz = {ca: tzs.get(before.index[-1]) if len(before) else None, cb: tzs.get(after.index[0]) if len(after) else None}
+        off = {c: np.array([_neighbour_offset(allk, c, d, side_tz.get(c)) for d in gap], dtype=float) for c in sides}
+        st = clock.stand_on(gap)
+        # what each signal says about each side, day by day: True fits, False ruled out, None no evidence
+        fits = {c: [None] * len(gap) for c in sides}
+        why = {c: [""] * len(gap) for c in sides}
+        for c in sides:
+            imp = sun.impossible(gap, c) if F["sun"] else np.zeros(len(gap), dtype=int)
+            for i in range(len(gap)):
+                f = stand_fits(st[i], [off[c][i]] if not np.isnan(off[c][i]) else country_offsets(c, gap[i]), F["stand"])
+                if f is False:
+                    fits[c][i], why[c][i] = False, "stand"
+                elif imp[i] >= SUN_MIN:
+                    fits[c][i], why[c][i] = False, "sun"
+                elif f is True:
+                    fits[c][i], why[c][i] = True, "stand"
+        for i, d in enumerate(gap):
+            out = [c for c in sides if fits[c][i] is False]
+            if out:
+                ruled_out[d] = ",".join(out)
+        if ca is None or cb is None or ca == cb:
+            continue
+        oa, ob = off[ca], off[cb]
         if np.isnan(oa).any() or np.isnan(ob).any():
             continue
         e = np.zeros(len(gap))
         how = [""] * len(gap)
-        odd = np.zeros(len(gap), dtype=bool)        # stand hours that fit neither side
-        if th is not None:
+        if th is not None and clock.ok:
             far = np.abs(oa - ob) >= MIN_GAP_H
-            ua, ub = clock.usable(gap, oa), clock.usable(gap, ob)
+            use = far & (clock.usable(gap, oa) | clock.usable(gap, ob))
             diff = clock.ll(gap, oa) - clock.ll(gap, ob)
-            use = far & (ua | ub)
             e[use] = diff[use]
-        if stand_seen:
-            # stand hours that fit neither side mean a third place; they pick a side only once proven
-            st = clock.stand_on(gap).to_numpy(dtype=float)
-            for i in range(len(gap)):
-                if np.isnan(st[i]):
-                    continue
-                ma, mb = stand_minute_for(oa[i]) == st[i], stand_minute_for(ob[i]) == st[i]
-                if ma != mb and stand_ok:
-                    e[i] = 1e3 if ma else -1e3
-                    how[i] = "stand"
-                elif not ma:
-                    odd[i] = True
+            how = ["rhythm" if u else "" for u in use]
+        stranger = np.zeros(len(gap), dtype=bool)
+        for i in range(len(gap)):
+            fa, fb = fits[ca][i], fits[cb][i]
+            if fa is False and fb is False:
+                stranger[i] = True                     # a third place you didn't record
+            elif fa is False:
+                e[i], how[i] = -1e3, why[ca][i]
+            elif fb is False:
+                e[i], how[i] = 1e3, why[cb][i]
+        if th is not None and clock.ok:
+            _, _, fmax = clock.free(gap)
+            ok_r = clock.usable(gap, oa)
+            stranger |= ok_r & (np.maximum(clock.ll(gap, oa), clock.ll(gap, ob)) < fmax - 2 * th) & (np.abs(e) < 1e3)
         thr = th if th is not None else 1.0
-        # a day that fits neither side (a third place you didn't record) breaks the chain
-        if th is not None:
-            fb, _, fmax = clock.free(gap)
-            ua = clock.usable(gap, oa)
-            stranger = ua & (np.maximum(clock.ll(gap, oa), clock.ll(gap, ob)) < fmax - 2 * th) & (np.array(how) != "stand")
-        else:
-            stranger = np.zeros(len(gap), dtype=bool)
-        stranger |= odd
         # one move from the place before to the place after: score(k) = evidence for "days before k
         # were in the first place, the rest in the second"; a day is placed only when every way of
         # placing it the other way scores clearly worse
@@ -313,15 +404,17 @@ def fill(data, known: pd.DataFrame | None = None) -> tuple[int, dict]:
             if abs(lead) <= thr or (e[i] == 0 and not _flanked(e, i)):
                 continue
             cc = ca if lead > 0 else cb
-            if how[i] == "stand":
-                why = f"watch’s hour marks ({fmt_offset(oa[i] if lead > 0 else ob[i])})"
-            elif e[i] != 0:
-                why = "daily rhythm matched " + ("the place before" if lead > 0 else "the place after")
-            else:
-                why = "between days placed by their rhythm"
-            data.places.loc[gap[i], ["country", "tz", "how"]] = [cc, None, why]
+            if fits[cc][i] is False:
+                continue
+            text = {"stand": "watch’s hour marks ruled out the other side", "sun": "daylight ruled out the other side",
+                    "rhythm": "daily rhythm matched " + ("the place before" if lead > 0 else "the place after")}.get(how[i])
+            data.places.loc[gap[i], ["country", "tz", "how"]] = [cc, None, text or "between days placed by their clock"]
+            ruled_out.pop(gap[i], None)
             filled += 1
     data.places = data.places.sort_index()
+    data.not_here = pd.Series(ruled_out, dtype=object).sort_index()
+    rep["ruled_out"] = int(len(ruled_out))
+    data.clock_report = rep
     return filled, rep
 
 
@@ -335,55 +428,104 @@ def _flanked(e: np.ndarray, i: int) -> bool:
 def describe(rep: dict) -> str | None:
     if not rep or not rep.get("days"):
         return None
+    F = rep.get("used") or flags(rep)
     parts = []
     if rep.get("threshold") is not None:
-        parts.append(f"tested on {rep['days']} days with a known place, your daily rhythm picked the right clock "
-                     f"{rep['precision']:.0%} of the time it was sure ({rep['coverage']:.0%} of days)")
-    else:
-        parts.append(f"tested on {rep['days']} days with a known place, your daily rhythm wasn't reliable enough "
-                     f"to tell places apart, so it wasn't used")
+        parts.append(f"your daily rhythm picked the right clock {rep['precision']:.0%} of the time it was sure "
+                     f"({rep['coverage']:.0%} of {rep.get('rhythm_days', 0)} days)")
+    elif rep.get("rhythm_days"):
+        parts.append(f"your daily rhythm wasn't reliable enough to tell places apart ({rep['rhythm_days']} days), so it isn't used")
     s = rep.get("stand")
-    if s and s.get("odd_days"):
-        parts.append(f"Apple Watch stand hours matched the local hour on {s['odd_agree']:.0%} of {s['odd_days']} days in half-hour time zones"
-                     + ("" if rep.get("stand_used") else ", not enough to use them"))
-    return "Clock check: " + "; ".join(parts) + "."
+    if s:
+        parts.append(f"Apple Watch stand hours started on the local hour on {s['agree']:.0%} of {s['days']} days"
+                     + (f" ({s['odd_agree']:.0%} of {s['odd_days']} in half-hour time zones)" if s.get("odd_days") else "")
+                     + ("" if F["stand"] else "; minutes past the hour are used, whole hours aren't yet"))
+    sn = rep.get("sun")
+    if sn:
+        parts.append(f"daylight was logged where the sun was down on {sn['false_reject']:.1%} of {sn['days']} days"
+                     + ("" if F["sun"] else ", too often to rely on it"))
+    return f"Clock check on {rep['days']} days with a known place: " + "; ".join(parts) + "."
 
 
 def hint(data, start, end, before: str | None = None, after: str | None = None) -> dict | None:
-    """What the clock says about a stretch of days: the UTC offset your days ran on, whether
-    that differs from the countries on either side, and countries you've been to on that clock."""
+    """What the evidence says about a stretch of days: which countries are still possible
+    (from stand hours, daylight and, where it proved reliable, rhythm), whether the countries
+    on either side are ruled out, and the UTC offset if it is pinned down."""
     C = data.clock
     if C is None or C.empty:
         return None
+    rep = data.clock_report or {}
+    F = rep.get("used") or {"stand": False, "sun": False, "free": False}
     days = C.loc[str(start):str(end)]
-    good = days[days["usable"] & (days["lead"] > 2)]
-    if len(good) < max(1, 0.3 * len(days)):
+    if days.empty:
         return None
-    w = good["lead"].clip(upper=20)
-    off = float(np.average(good["offset"], weights=w))     # days read as +5 and +6 average out near +5:30
-    st = days["stand_minute"].dropna()
-    exact = False
-    if len(st) and (st == st.mode().iat[0]).mean() >= 0.8:
-        frac = ((-st.mode().iat[0] / 60) % 1)        # minute past the UTC hour -> fraction of the offset
-        cands = [k + frac for k in range(-13, 15)]
-        near = min(cands, key=lambda c: abs(c - off))
-        if abs(near - off) <= 1:
-            off, exact = near, frac != 0
+    if len(days) >= 4:
+        days = days.iloc[1:-1]            # the first and last day are often spent travelling
+        start, end = days.index[0], days.index[-1]
     a = pd.Timestamp(start)
-    away = []
-    for cc in (before, after):
-        if cc:
-            away.append(all(abs(o - off) >= MIN_GAP_H for o in country_offsets(cc, a)) if not exact
-                        else all(abs(o - off) > 0.01 for o in country_offsets(cc, a)))
-    # countries you've been recorded in whose clock (on these dates) matches
-    seen = data.places["country"].dropna().unique() if not data.places.empty else []
-    tol = 0.01 if exact else 2.0
-    guess = sorted(cc for cc in seen if any(abs(o - off) <= tol for o in country_offsets(cc, a)))
-    if not guess and exact:      # a half-hour clock narrows it to a few countries, even ones you were never recorded in
-        from .geo import _tables
-        allcc = sorted({c for c in _tables()[0].values() if c})
-        guess = [cc for cc in allcc if any(abs(o - off) <= tol for o in country_offsets(cc, a))]
-    if not exact:
-        off = float(round(off))
-    return {"offset": float(off), "label": fmt_offset(off) if exact else f"about {fmt_offset(off)}", "exact": bool(exact), "days": int(len(good)),
-            "away": bool(away) and all(bool(x) for x in away), "guess": [str(g) for g in guess[:4]]}
+    from .geo import _tables
+    allcc = sorted({c for c in _tables()[0].values() if c})
+    cands = set(allcc)
+    used = []
+    # stand hours
+    st = days["stand_minute"].dropna()
+    stand_m = None
+    if len(st):
+        m = st.mode().iat[0]
+        if (st == m).mean() >= 0.8 and (m != 0 or F["stand"]):
+            cands = {c for c in cands if stand_fits(m, country_offsets(c, a), True)}
+            used.append("stand")
+            stand_m = int(m)
+    # daylight
+    if F["sun"] and days["daylight"].sum() > 0:
+        from .sun import possible
+        t0, t1 = Sun(data).records(start, end)
+        if len(t0):
+            cands = {c for c in cands if (~possible(t0, t1, c)).sum() < SUN_MIN}
+            used.append("sun")
+    # rhythm, read freely (only when it proved itself)
+    est = None
+    if F["free"] and "lead" in days:
+        good = days[days["usable"] & (days["lead"] > rep.get("free_lead", 1e9))]
+        if len(good) >= max(1, 0.3 * len(days)):
+            est = float(np.average(good["offset"], weights=good["lead"].clip(upper=30)))
+            cands = {c for c in cands if any(abs(o - est) <= 2 for o in country_offsets(c, a))}
+            used.append("rhythm")
+    if not used:
+        return None
+    seen = set(data.places["country"].dropna().unique()) if not data.places.empty else set()
+
+    def dist(c):
+        return min((abs(o - est) for o in country_offsets(c, a)), default=99) if est is not None else 0
+    order = sorted(cands, key=lambda c: (c not in seen, dist(c) > 1, -_area(c), c))   # recorded, then on your clock, then big
+    sides = [c for c in (before, after) if c]
+    away = bool(sides) and all(c not in cands for c in sides)
+    def fitting(c):         # the clocks of a country that fit the clues (a country can have several)
+        return {o for o in country_offsets(c, a)
+                if (stand_m is None or stand_minute_for(o) == stand_m) and (est is None or abs(o - est) <= 2)}
+    offs = sorted({o for c in cands for o in fitting(c)})
+    fit_side = next((c for c in sides if c in cands), None)
+    seen_offs = sorted({o for c in cands & seen for o in fitting(c)})
+    if fit_side and len(country_offsets(fit_side, a)) == 1:
+        label = fmt_offset(next(iter(country_offsets(fit_side, a))))
+    elif len(seen_offs) == 1:
+        label = fmt_offset(seen_offs[0])
+    elif 1 <= len(offs) <= 3:
+        label = " or ".join(fmt_offset(o) for o in offs)
+    elif est is not None and 1 <= len(near := [o for o in offs if abs(o - est) <= 1]) <= 3:
+        label = " or ".join(fmt_offset(o) for o in near)
+    elif offs and offs[-1] - offs[0] <= 3:
+        label = f"{fmt_offset(offs[0])} to {fmt_offset(offs[-1])}"
+    elif est is not None:
+        label = f"about {fmt_offset(round(est))}"
+    else:
+        label = None
+    return {"label": label, "away": away, "guess": [str(c) for c in order[:5]], "n_possible": len(cands),
+            "evidence": used, "exact": "stand" in used and len(offs) == 1}
+
+
+@lru_cache(maxsize=None)
+def _area(cc: str) -> float:
+    """Rough size of a country (bounding boxes of its land), to rank equally likely guesses."""
+    from .geo import _borders
+    return sum((x1 - x0) * (y1 - y0) for c, hole, _, _, x0, x1, y0, y1 in _borders() if c == cc and not hole)

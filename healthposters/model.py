@@ -11,6 +11,7 @@ from datetime import datetime
 
 import numpy as np
 import pandas as pd
+from .geo import tzinfo_for
 
 # Every daily measure the app knows: column -> (label, unit, format, direction, how a day is totalled).
 # direction: +1 higher is generally better, -1 lower is generally better, 0 neither.
@@ -124,8 +125,14 @@ class HealthData:
     sleep_hourly: pd.DataFrame = field(default_factory=pd.DataFrame)
     # Apple Watch stand hours per UTC date: the usual minute past the UTC hour they start on (minute), how many (n), agreement (share).
     stand_minute: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # Time-in-daylight records: t0, t1 in UTC minutes since 1970 (see sun.py).
+    daylight: pd.DataFrame = field(default_factory=pd.DataFrame)
     # Each day's clock as read from your rhythm (see clock.py): best UTC offset and how clearly.
     clock: pd.DataFrame = field(default_factory=pd.DataFrame)
+    clock_report: dict = field(default_factory=dict)       # how each location signal did on your known days
+    # Days with no recorded place that can't have been in the country around them: date -> "US,IN".
+    # Such days aren't filled from their neighbours (or with home, if home is ruled out).
+    not_here: pd.Series = field(default_factory=lambda: pd.Series(dtype=object))
     scope: str = ""                                # human description of an active filter, e.g. "2024 · Italy"
 
     def __getstate__(self):
@@ -183,7 +190,7 @@ class HealthData:
             z = tz.get(d)
             if isinstance(z, str):
                 try:
-                    off = ZoneInfo(z).utcoffset((d + pd.Timedelta(hours=12)).to_pydatetime()).total_seconds() / 3600
+                    off = tzinfo_for(z).utcoffset((d + pd.Timedelta(hours=12)).to_pydatetime()).total_seconds() / 3600
                 except Exception:
                     off = None
             if off is None:
@@ -263,6 +270,14 @@ class HealthData:
         c = self.places[col].reindex(idx)
         f, b = c.ffill(), c.bfill()
         filled = c.where(c.notna(), f.where(f == b))
+        if len(self.not_here):
+            # a filled-in country that the day's own evidence rules out stays unknown
+            cc = self.places["country"].reindex(idx)
+            cf = cc.where(cc.notna(), cc.ffill().where(cc.ffill() == cc.bfill()))
+            nh = self.not_here.reindex(idx)
+            bad = cc.isna() & nh.notna() & np.array([isinstance(n, str) and isinstance(v, str) and v in n.split(",")
+                                                     for n, v in zip(nh, cf)], dtype=bool)
+            filled = filled.where(~bad)
         return filled.reindex(dates)
 
     def fill_by_offset(self) -> int:
@@ -281,7 +296,7 @@ class HealthData:
             out = set()
             for tz in zones.get(cc, []):
                 try:
-                    out.add(ZoneInfo(tz).utcoffset((day + pd.Timedelta(hours=12)).to_pydatetime()).total_seconds() / 3600)
+                    out.add(tzinfo_for(tz).utcoffset((day + pd.Timedelta(hours=12)).to_pydatetime()).total_seconds() / 3600)
                 except Exception:
                     pass
             return out
@@ -343,6 +358,8 @@ class HealthData:
                 if (first is None or b < first or a > last or (b - a).days + 1 >= 21
                         or prev_c == home or next_c == home):
                     for d in idx:
+                        if home in str(self.not_here.get(d, "")).split(","):
+                            continue        # the day's own evidence says it wasn't home
                         pl.loc[d, ["country", "tz", "how"]] = [home, None, "home (set by you)"]
             pl = pl.sort_index()
         out.places = pl
@@ -360,7 +377,10 @@ class HealthData:
         weak = c.isna() | how.isna() | how.astype(str).str.startswith("home")
         run = (weak != weak.shift()).cumsum()
         out = []
+        runs = []
         for _, idx in c[weak].groupby(run[weak]).groups.items():
+            runs += self._split_by_stand(pd.DatetimeIndex(idx))
+        for idx in runs:
             if len(idx) < min_days:
                 continue
             a, b = idx.min(), idx.max()
@@ -382,6 +402,25 @@ class HealthData:
                         "before": prev.iat[-1] if len(prev) else None, "after": nxt.iat[0] if len(nxt) else None,
                         "steps": float(steps), "clock": h})
         return out
+
+    def _split_by_stand(self, idx: pd.DatetimeIndex, min_len: int = 2) -> list[pd.DatetimeIndex]:
+        """Split a stretch where the watch's stand hours change their minute past the UTC hour
+        (e.g. :00 at home, :30 in India): each part was lived on a different clock."""
+        st = self.stand_minute
+        if st.empty or len(idx) < 2 * min_len:
+            return [idx]
+        m = st[(st["n"] >= 6) & (st["share"] >= 0.8)]["minute"].reindex(idx).ffill().bfill()
+        if m.isna().all() or m.nunique() < 2:
+            return [idx]
+        seg = (m != m.shift()).cumsum()
+        parts = [pd.DatetimeIndex(g) for _, g in m.groupby(seg).groups.items()]
+        merged = []
+        for p in parts:                  # a day or two of a different minute is travel, not a stay
+            if merged and len(p) < min_len:
+                merged[-1] = merged[-1].append(p)
+            else:
+                merged.append(p)
+        return merged
 
     def summary(self) -> dict:
         d = self.daily

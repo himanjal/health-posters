@@ -48,13 +48,15 @@ def test_clock_fills_hidden_days_correctly(demo):
     d, known, hidden = _hide(demo, ranges)
     unknown = int(d.country_by_day().isna().sum())
     n, rep = clock.fill(d, known=known)
-    assert rep["rhythm_used"] and rep["stand_used"] and rep["precision"] >= 0.98
+    assert rep["used"] == {"rhythm": True, "free": rep["used"]["free"], "stand": True, "sun": True} and rep["precision"] >= 0.98
+    assert rep["sun"]["false_reject"] == 0
     got = d.places.reindex(hidden)["country"].dropna()
     assert len(got) >= 0.5 * unknown                      # most hidden travel days come back
     t = truth.reindex(got.index)
     assert (got[t.notna()] == t[t.notna()]).all()         # and every one we can check is right
     assert set(d.places.loc[got.index, "how"]) <= {"daily rhythm matched the place before", "daily rhythm matched the place after",
-                                                  "between days placed by their rhythm"} | {h for h in d.places["how"] if "hour marks" in str(h)}
+                                                  "between days placed by their clock", "daylight ruled out the other side",
+                                                  "watch’s hour marks ruled out the other side"}
 
 
 def test_third_place_is_not_forced_into_a_neighbour(demo):
@@ -64,7 +66,38 @@ def test_third_place_is_not_forced_into_a_neighbour(demo):
     c = d.country_by_day()
     assert not (c.loc["2023-12-18":"2024-01-05"] == "NP").any()
     g = next(g for g in d.place_gaps(min_days=2) if g["start"] <= "2023-12-20" <= g["end"])
-    assert g["clock"]["label"] == "UTC+5:30" and g["clock"]["exact"] and g["clock"]["away"] and "IN" in g["clock"]["guess"]
+    # India was never recorded here, so the clues give a short list: the half-hour clocks where the sun was up
+    assert "UTC+5:30" in g["clock"]["label"] and g["clock"]["away"] and "IN" in g["clock"]["guess"] and "NP" not in g["clock"]["guess"]
+    assert "stand" in g["clock"]["evidence"] and "sun" in g["clock"]["evidence"]
+
+
+def test_hidden_trip_between_home_days_is_not_counted_as_home(demo):
+    # India and Nepal both hidden, home on both sides: the stand hours (:30, :45) rule the USA out
+    d, known, _ = _hide(demo, [("2023-12-14", "2024-01-15")])
+    clock.fill(d, known=known)
+    c = d.with_places("US").country_by_day()
+    assert c.loc["2023-12-18":"2024-01-12"].isna().all()
+    gaps = d.with_places("US").place_gaps(min_days=2)
+    india = next(g for g in gaps if g["start"] <= "2023-12-20" <= g["end"])
+    nepal = next(g for g in gaps if g["start"] <= "2024-01-10" <= g["end"])
+    assert india["end"] < "2024-01-08" and india["clock"]["guess"][0] == "IN"      # split where the minute changes
+    assert nepal["clock"]["label"] == "UTC+5:45" and nepal["clock"]["guess"] == ["NP"]
+
+
+def test_sun_rules_out_places():
+    from healthposters.sun import possible
+    t = pd.Timestamp("2024-12-20 14:00").value / 6e10          # 19:30 in India, 14:00 in London
+    assert not possible([t], [t + 10], "IN")[0] and possible([t], [t + 10], "GB")[0]
+    t = pd.Timestamp("2024-12-20 02:00").value / 6e10          # morning in Asia, night in Europe
+    assert possible([t], [t + 10], "IN")[0] and not possible([t], [t + 10], "DE")[0]
+
+
+def test_odd_time_zone_strings():
+    from healthposters.geo import tz_country, tz_fixed_offset, tzinfo_for
+    assert tz_country("Asia/Calcutta") == "IN" and tz_country("Asia/Katmandu") == "NP"
+    assert tz_country("Asia/Ujung_Pandang") == "ID"
+    assert tz_fixed_offset("GMT+0530") == 5.5 and tz_fixed_offset("UTC-3") == -3 and tz_fixed_offset("Asia/Kolkata") is None
+    assert tzinfo_for("GMT+05:45") is not None and tzinfo_for("Nowhere/Else") is None
 
 
 def test_clock_is_not_used_when_it_fails_its_test(demo):
@@ -72,7 +105,7 @@ def test_clock_is_not_used_when_it_fails_its_test(demo):
     rng = np.random.default_rng(0)
     sh = d.steps_hourly.copy()
     sh[:] = np.array([rng.permutation(r) for r in sh.to_numpy()])     # no daily rhythm left
-    d.steps_hourly, d.sleep_hourly, d.stand_minute = sh, pd.DataFrame(), pd.DataFrame()
+    d.steps_hourly, d.stand_minute, d.daylight = sh, pd.DataFrame(), pd.DataFrame()
     d, known, _ = _hide(d, [("2025-07-01", "2025-07-08")])
     n, rep = clock.fill(d, known=known)
-    assert n == 0 and not rep.get("rhythm_used")
+    assert n == 0 and not rep["used"]["rhythm"]

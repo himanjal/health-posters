@@ -161,8 +161,9 @@ write(pages, "posters", formats=("pdf", "png"), dpi=300)
   | Time zone saved with each night of sleep | ✓ | – |
   | Time zone saved with each workout, or any other record that carries one | ✓ | – |
   | GPS: start of each workout route or .fit track (offline, from bundled country borders) | ✓ | ✓ |
-  | Apple Watch stand hours: they start on the *local* hour, so half- and quarter-hour time zones (India +5:30, Nepal +5:45, …) show exactly. Used between two places only if it holds on your own known days | ✓ | – |
-  | Your daily rhythm: when you move and sleep, in UTC. Picks between the country before and after a gap when their clocks differ by 2+ hours, only if it was right on 98%+ of your known days | ✓ | – |
+  | Apple Watch stand hours: they start on the *local* hour, so half- and quarter-hour time zones (India +5:30, Nepal +5:45, …) show exactly, and a day at :30 can't have been in the USA | ✓ | – |
+  | Daylight (watchOS 10+): the watch logs time in daylight with its moment in UTC, and the sun is up only in some places at a given moment. Rules out a country where the sun was down everywhere at that time | ✓ | – |
+  | Your daily rhythm: when you move, in UTC. Picks between the country before and after a gap when their clocks differ by 2+ hours | ✓ | – |
   | Start coordinates of each activity | – | ✓ |
   | Watch clock (local vs GMT time on daily summaries, sleep and activities): fills a gap between two countries when the day's UTC offset matches only one of them | – | ✓ |
   | Gap between two days in the same country: that country | ✓ | ✓ |
@@ -170,18 +171,23 @@ write(pages, "posters", formats=("pdf", "png"), dpi=300)
 
   You can also add **Google Maps Timeline** (results page → “Fill gaps from Google Maps Timeline”, or `--timeline` on the command line). It reads the phone export (`Timeline.json`) and Google Takeout (`Semantic Location History`, `Records.json`), and fills only days the health export can’t place.
 
-  **How the rhythm check works.** Apple writes every timestamp in the time zone of the phone that made the export,
-  so clock times can't show where you were, but the moment in UTC is right, and you keep your local rhythm: steps
-  stop at night and sleep starts in the evening. The app learns your usual day from the days whose place it knows,
-  then tests itself on them (learning from half, checking the other half) and picks the confidence it needs to be
-  right 98% of the time. It fills a gap only by choosing between the countries on either side, and stops at days that
-  fit neither (a third country you didn't record). Each load reports how it did, e.g. *“Clock check: tested on 1,330
-  days with a known place, your daily rhythm picked the right clock 100% of the time it was sure.”* For gaps it can't
-  fill, the list of stretches without a location shows the clock your days ran on (“UTC+5:30 · not USA or Nepal, like
-  India, Sri Lanka”), so you can add the trip.
+  **How the clock clues work.** Apple writes every timestamp in the time zone of the phone that made the export,
+  so clock times can't show where you were, but the moment in UTC is right. Three things in your data follow the
+  local clock or the sun: stand hours, daylight and the rhythm of your day. Before any of them is used, it is tested on
+  your days whose place is known (rhythm: learn from half, check the other half, at a confidence that is right 98% of
+  the time; daylight: used only if it was logged where the sun was down on at most 1% of those days). They then
+  (1) choose between the countries on either side of a gap, stopping at days that fit neither (a third country you
+  didn't record), and (2) stop a gap being filled with the country around it, or with your home country, when the
+  day's own clues rule that country out. Each load reports how they did (*“Clock check on 1,332 days with a known
+  place: …”*). For gaps they can't fill, the list of stretches without a location shows what the clues allow
+  (“UTC+5:45 · not USA, like Nepal”), and long stretches are split where the stand-hour minute changes, so a trip
+  hidden inside a long gap shows as its own row.
+
+  Time zones are read in any form Apple writes them: current and old names (`Asia/Calcutta`, `Asia/Katmandu`), and
+  fixed offsets (`GMT+0530`), which give the day's exact UTC offset even though they name no country.
 
   Not usable: weather on workouts (temperature and humidity, no place), ECG files and record timestamps (Apple writes every time in the time zone of the phone that made the export), and guessing a country from rhythm alone (a time zone spans many countries, and the night-time heart-rate low was right only a third of the time). Countries that share a time zone with a neighbour (Kosovo uses Serbia's) show as the neighbour; fix those with a trip. The web page lists how many days each source placed and the share of days known per year.
-- **Home country** fills days with no location that are probably at home: before your first or after your last recorded place, gaps of three weeks or more, and gaps next to a home day. A short gap between two foreign places (often a trek with the watch charging overnight) stays unknown; add it as a trip if you know it.
+- **Home country** fills days with no location that are probably at home: before your first or after your last recorded place, gaps of three weeks or more, and gaps next to a home day, except days whose own clues (stand hours, daylight) rule home out. A short gap between two foreign places (often a trek with the watch charging overnight) stays unknown; add it as a trip if you know it.
 - **Sleep:** asleep time per night as detected by the watch; nights with under 2 hours are dropped (the watch was probably charging).
 - **Climbing and highest point:** from GPS altitude of recorded activities, smoothed; GPS altitude can be off by a few hundred feet.
 - **Fitness score.** Each measure (VO2 max 25%, resting heart rate 20%, HRV 15%, steps 15%, exercise minutes 10%,
