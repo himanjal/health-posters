@@ -50,6 +50,7 @@ def test_apple_loader(apple):
     assert len(d.nights) > 300 and d.nights.asleep_h.median() == pytest.approx(7, abs=0.01)
     assert set(d.places.country) == {"US", "IT", "IN"}
     assert len(d.tracks) == 8 and all(t.kind == "hiking" for t in d.tracks)
+    assert d.hr_profile.shape[1] == 12 and len(d.hr_profile) >= 500   # one reading every 2 hours
 
 
 def test_garmin_loader(garmin):
@@ -76,7 +77,8 @@ def test_all_core_posters(which, request):
     cat = {c["id"]: c for c in catalogue(d)}
     expected = {"calendar", "wrapped", "resting_hr", "steps_by_country", "chapters"}
     if which == "apple":
-        expected.add("light_paintings")
+        expected |= {"light_paintings", "heart_clock", "travel_arcs"}
+    expected |= {"day_by_country", "sleep_by_country"}
     for pid in expected:
         assert cat[pid]["available"], (pid, cat[pid]["reason"])
     pages = generate(d, Options(person="Test"))
@@ -98,6 +100,23 @@ def test_places_overrides(apple):
     c = d.country_by_day()
     assert c.loc["2024-01-03"] == "FR"
     assert c.notna().all()
+
+
+def test_home_fill_skips_short_foreign_gaps():
+    import pandas as pd
+    from healthposters.model import HealthData
+    days = pd.date_range("2024-01-01", "2024-03-31")
+    places = pd.DataFrame({"country": None, "tz": None, "how": "x"}, index=pd.DatetimeIndex([]))
+    for d in list(pd.date_range("2024-01-10", "2024-01-20")):
+        places.loc[d] = ["US", None, "x"]
+    places.loc[pd.Timestamp("2024-02-01")] = ["IT", None, "x"]
+    places.loc[pd.Timestamp("2024-02-06")] = ["FR", None, "x"]
+    d = HealthData(source="apple", daily=pd.DataFrame({"steps": 5000.0}, index=days), places=places.sort_index())
+    c = d.with_places("US").country_by_day()
+    assert c["2024-01-03"] == "US"          # before first record
+    assert c["2024-01-25"] == "US"          # gap next to a home day
+    assert pd.isna(c["2024-02-03"])          # short gap between Italy and France: travel, unknown
+    assert c["2024-03-20"] == "US"          # after last record
 
 
 def test_chapters_option(apple):

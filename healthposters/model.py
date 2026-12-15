@@ -59,6 +59,10 @@ class HealthData:
     nights: pd.DataFrame = field(default_factory=pd.DataFrame)   # index: night date; onset, wake (local), asleep_h, tz
     places: pd.DataFrame = field(default_factory=pd.DataFrame)   # index: date; country (ISO2), tz, how
     tracks: list[Track] = field(default_factory=list)
+    # Mean heart rate per UTC date (index) and half-hour of the UTC day (columns 0-47),
+    # plus ``hr_offset``: the UTC offset (hours) the device recorded on each date.
+    hr_profile: pd.DataFrame = field(default_factory=pd.DataFrame)
+    hr_offset: pd.Series = field(default_factory=lambda: pd.Series(dtype=float))
     notes: list[str] = field(default_factory=list)  # caveats discovered while loading
     person: str = ""
 
@@ -74,22 +78,23 @@ class HealthData:
     def last_day(self) -> pd.Timestamp | None:
         return self.daily.index.max() if len(self.daily) else None
 
-    def country_by_day(self) -> pd.Series:
-        """Country (ISO2) for every day in ``daily``, filling a gap only when
-        the days on both sides of it agree. Unknown days are ``None``."""
-        if self.places.empty or not len(self.daily):
-            return pd.Series(index=self.daily.index, dtype=object)
-        idx = pd.date_range(min(self.daily.index.min(), self.places.index.min()),
-                            max(self.daily.index.max(), self.places.index.max()))
-        c = self.places["country"].reindex(idx)
+    def country_by_day(self, dates=None, col: str = "country") -> pd.Series:
+        """Country (ISO2) for each date (default: every day in ``daily``), filling
+        a gap only when the days on both sides agree. Unknown days are ``None``.
+        ``col="tz"`` gives the time zone the same way."""
+        dates = self.daily.index if dates is None else pd.DatetimeIndex(dates)
+        if self.places.empty or not len(dates) or col not in self.places:
+            return pd.Series(index=dates, dtype=object)
+        idx = pd.date_range(min(dates.min(), self.places.index.min()), max(dates.max(), self.places.index.max()))
+        c = self.places[col].reindex(idx)
         f, b = c.ffill(), c.bfill()
         filled = c.where(c.notna(), f.where(f == b))
-        return filled.reindex(self.daily.index)
+        return filled.reindex(dates)
 
     def with_places(self, home: str | None = None, overrides: list[tuple[str, str, str]] | None = None) -> "HealthData":
         """Copy with locations you supply: ``overrides`` are (start, end, ISO2)
-        date ranges that win over recorded places; ``home`` fills every
-        remaining day with no location."""
+        date ranges that win over recorded places; ``home`` fills days with no
+        location that are probably at home (see below)."""
         import copy
         out = copy.copy(self)
         pl = self.places.copy() if not self.places.empty else pd.DataFrame(columns=["country", "tz", "how"])
@@ -98,11 +103,26 @@ class HealthData:
                 pl.loc[d, ["country", "tz", "how"]] = [cc.upper(), None, "set by you"]
         pl = pl.sort_index()
         if home and len(self.daily):
+            # Fill only gaps that are probably home: before the first or after the
+            # last recorded place, long gaps (3+ weeks), or gaps next to a home day.
+            # A short gap between two foreign places is most likely travel, so it stays unknown.
+            home = home.upper()
             out.places = pl
             known = out.country_by_day()
-            missing = known[known.isna()].index
-            for d in missing:
-                pl.loc[d, ["country", "tz", "how"]] = [home.upper(), None, "home (set by you)"]
+            first = pl.index.min() if len(pl) else None
+            last = pl.index.max() if len(pl) else None
+            miss = known.isna()
+            run_id = (miss != miss.shift()).cumsum()
+            for _, idx in known[miss].groupby(run_id[miss]).groups.items():
+                a, b = idx.min(), idx.max()
+                before = known[:a - pd.Timedelta(days=1)].dropna()
+                after = known[b + pd.Timedelta(days=1):].dropna()
+                prev_c = before.iat[-1] if len(before) else None
+                next_c = after.iat[0] if len(after) else None
+                if (first is None or b < first or a > last or (b - a).days + 1 >= 21
+                        or prev_c == home or next_c == home):
+                    for d in idx:
+                        pl.loc[d, ["country", "tz", "how"]] = [home, None, "home (set by you)"]
             pl = pl.sort_index()
         out.places = pl
         return out

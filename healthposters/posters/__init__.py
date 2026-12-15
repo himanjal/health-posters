@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from .base import REGISTRY, Options
-from . import core  # noqa: F401  (registers the core posters)
+from . import core, more  # noqa: F401  (registers the posters)
 
 
 def catalogue(data) -> list[dict]:

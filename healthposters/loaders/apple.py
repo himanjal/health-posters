@@ -36,6 +36,7 @@ MEAN_TYPES = {
     "HKQuantityTypeIdentifierBodyMass": "weight_kg",
 }
 SLEEP = "HKCategoryTypeIdentifierSleepAnalysis"
+HEART = "HKQuantityTypeIdentifierHeartRate"
 UNIT_FIX = {  # convert to canonical units
     ("distance_km", "mi"): 1.609344, ("distance_km", "m"): 0.001,
     ("walk_speed_kmh", "mi/hr"): 1.609344, ("walk_speed_kmh", "m/s"): 3.6,
@@ -83,6 +84,9 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     means = defaultdict(lambda: defaultdict(list))     # (col) -> {date: [values]}
     sleep = []                                         # (start, end, tz)
     workouts = []                                      # dicts
+    hr_sum = defaultdict(float); hr_n = defaultdict(int)  # (utc ordinal, half-hour) -> sum, count
+    hr_off = defaultdict(lambda: defaultdict(int))       # utc ordinal -> {offset hours: count}
+    ordc = {}
     total = src.zip.getinfo(src.xml).file_size if src.zip else os.path.getsize(src.xml)
     fh = src.open_xml()
     counter = _CountingReader(fh)
@@ -113,6 +117,22 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
                         sums[col][(_day(el.get("startDate")), el.get("sourceName", ""))] += v
                     else:
                         means[col][_day(el.get("startDate"))].append(v)
+            elif t == HEART:
+                s = el.get("startDate", "")
+                try:
+                    v = float(el.get("value"))
+                    o = (1 if s[20] == "+" else -1) * (int(s[21:23]) * 60 + int(s[23:25]))
+                    mins = int(s[11:13]) * 60 + int(s[14:16]) - o
+                    day = s[:10]
+                    od = ordc.get(day)
+                    if od is None:
+                        od = ordc[day] = datetime.strptime(day, "%Y-%m-%d").toordinal()
+                    od += mins // 1440
+                    k = (od, (mins % 1440) // 30)
+                    hr_sum[k] += v; hr_n[k] += 1
+                    hr_off[od][o / 60] += 1
+                except (TypeError, ValueError, IndexError):
+                    pass
             elif t == SLEEP and "Asleep" in (el.get("value") or ""):
                 tz = None
                 for m in el.iter("MetadataEntry"):
@@ -154,6 +174,14 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
         daily = pd.DataFrame(cols)
         daily.index = pd.to_datetime(daily.index)
         data.daily = daily.sort_index()
+    # ----- intraday heart rate -----
+    if hr_n:
+        from datetime import date as _date
+        keys = list(hr_n)
+        prof = pd.DataFrame({"d": [pd.Timestamp(_date.fromordinal(k[0])) for k in keys], "h": [k[1] for k in keys],
+                             "v": [hr_sum[k] / hr_n[k] for k in keys]})
+        data.hr_profile = prof.pivot(index="d", columns="h", values="v").sort_index()
+        data.hr_offset = pd.Series({pd.Timestamp(_date.fromordinal(d)): max(c, key=c.get) for d, c in hr_off.items()}).sort_index()
     # ----- nights & places -----
     progress("Working out sleep and places", 0.88)
     data.nights, data.places = _nights(sleep)

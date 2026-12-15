@@ -11,7 +11,7 @@ uploaded anywhere.
 
 *(Examples drawn from synthetic sample data.)*
 
-## The posters (v0.1)
+## The posters
 
 | Poster | What it shows | Needs |
 |---|---|---|
@@ -21,6 +21,10 @@ uploaded anywhere.
 | **Steps by country** | Bubble chart, area = total steps per country, plus a table of every country | Locations in 2+ countries |
 | **Chapters / years side by side** | Medians of steps, resting HR, HRV, sleep, walking speed, VO2 max, flights and distance across periods you choose (default: your last three years) | Two periods with data |
 | **Light paintings** | Every GPS route traced as a glowing line on black (hikes if you have 12+, otherwise all activities) | 4+ GPS activities |
+| **The shape of my day** | A 24-hour radial clock of typical heart rate at each time of day, one loop per chapter/year | Intraday heart rate (Apple Watch) |
+| **A day in each country** | Every day as a dot, grouped by country, sorted by the typical day | Locations in 2+ countries |
+| **How I slept, where** | Typical bedtime to waking in each country, shaded by how often you were asleep at each hour | Sleep in 2+ countries |
+| **The journey, one arc at a time** | Every move between places drawn as arcs, plus every stay listed by year | 3+ places |
 
 A poster whose data is missing is skipped, and the app tells you why.
 
@@ -92,7 +96,7 @@ write(pages, "posters", formats=("pdf", "png"), dpi=300)
 - **Steps (Apple):** the Watch and iPhone both count steps. Adding them double-counts, so each day uses the larger of the per-device totals.
 - **Locations (Apple):** each night of sleep stores the phone's time zone; the time zone gives the country. A gap between two nights in the same country is filled with that country. Countries that share a time zone with a neighbour (Kosovo uses Serbia's, for example) show as the neighbour; fix those with a hand-added trip.
 - **Locations (Garmin):** Garmin doesn't store a time zone per night, so countries come from where activities started (needs the `geo` extra). Days between activities are filled only when both sides agree.
-- **Home country** fills *every* remaining day without a location, including gaps during trips. Add trips by hand for an accurate picture.
+- **Home country** fills days with no location that are probably at home: before your first or after your last recorded place, gaps of three weeks or more, and gaps next to a home day. A short gap between two foreign places (often a trek with the watch charging overnight) stays unknown; add it as a trip if you know it.
 - **Sleep:** asleep time per night as detected by the watch; nights with under 2 hours are dropped (the watch was probably charging).
 - **Climbing and highest point:** from GPS altitude of recorded activities, smoothed; GPS altitude can be off by a few hundred feet.
 - **Chapters:** medians, so one unusual week doesn't swing a bar. Posters describe differences; none of them claims a cause.
@@ -127,8 +131,8 @@ class MyPoster(Poster):
 
 Posters read only the canonical `HealthData` model (`healthposters/model.py`): a `daily`
 table (steps, distance, flights, active energy, resting HR, HRV, VO2 max, walking speed,
-weight), `nights` (onset, wake, hours asleep, time zone), `places` (country per day) and
-GPS `tracks`. A new data source means writing one loader that fills that model.
+weight), `nights` (onset, wake, hours asleep, time zone), `places` (country per day),
+`hr_profile` (heart rate by half-hour) and GPS `tracks`. A new data source means writing one loader that fills that model.
 
 ## Tests
 
