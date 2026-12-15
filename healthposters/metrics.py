@@ -10,6 +10,7 @@ none of the comparisons claims a cause.
 """
 from __future__ import annotations
 
+from .dates import when as fmt_when
 import math
 
 import numpy as np
@@ -109,8 +110,8 @@ def records(data: HealthData, opts) -> list[dict]:
         out.append({"group": group, "label": label, "value": value, "when": when or "", "note": note,
                     "day": str(day.date()) if isinstance(day, pd.Timestamp) else None})
 
-    fmt_d = lambda d: f"{d:%-d %b %Y}"
-    span = lambda a, b: f"{a:%-d %b %Y} – {b:%-d %b %Y}"
+    fmt_d = lambda d: f"{fmt_when(d, '%-d %b %Y')}"
+    span = lambda a, b: f"{fmt_when(a, '%-d %b %Y')} – {fmt_when(b, '%-d %b %Y')}"
     if "steps" in D and D.steps.notna().sum() >= 7:
         s = D.steps.dropna()
         add("Movement", "Biggest day", f"{s.max():,.0f} steps", fmt_d(s.idxmax()), day=s.idxmax())

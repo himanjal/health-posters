@@ -1,6 +1,7 @@
 """Rhythms: every night as a line, the week as a clock, years as tree rings, the inside of a night."""
 from __future__ import annotations
 
+from ..dates import when as fmt_when
 import math
 
 import numpy as np
@@ -108,7 +109,7 @@ class Nights(Poster):
                 i = years.index(d.year)
                 extra = "".join(f" | {STAGE_NAMES[k]} {r[f'{k}_h']:.1f} h" for k in ("deep", "core", "rem") if f"{k}_h" in r and pd.notna(r[f"{k}_h"]))
                 g += (f'<rect x="{i * (cw + gap):.1f}" y="{Y(d):.1f}" width="{cw:.1f}" height="{rh:.2f}" fill="transparent"'
-                      + tip(f"Night of {d:%a %-d %b %Y} | {M.clock(r.onset_h)} → {M.clock(r.wake_h)} | {r.asleep_h:.1f} h asleep{extra}", day=d + pd.Timedelta(days=1)) + "/>")
+                      + tip(f"Night of {fmt_when(d, '%a %-d %b %Y')} | {M.clock(r.onset_h)} → {M.clock(r.wake_h)} | {r.asleep_h:.1f} h asleep{extra}", day=d + pd.Timedelta(days=1)) + "/>")
         if mode == "stages":
             leg = [(STAGE_COLORS[k], STAGE_NAMES[k]) for k in ("deep", "core", "rem", "awake")] + [("#5B6870", "No stages recorded")]
         elif mode == "weekday":
@@ -277,7 +278,7 @@ class TreeRings(Poster):
                 p1, p2, p3, p4 = pol(r1, a0), pol(r1, a1), pol(r0, a1), pol(r0, a0)
                 col = ramp((v - lo) / max(hi - lo, 1e-9), WARM)
                 g += (f'<path d="M{p1[0]:.1f} {p1[1]:.1f}L{p2[0]:.1f} {p2[1]:.1f}L{p3[0]:.1f} {p3[1]:.1f}L{p4[0]:.1f} {p4[1]:.1f}Z" fill="{col}"'
-                      + (tip(f"{d:%a %-d %b %Y} | {M.fmt(key, v, opts)}", day=d) if opts.interactive else "") + "/>")
+                      + (tip(f"{fmt_when(d, '%a %-d %b %Y')} | {M.fmt(key, v, opts)}", day=d) if opts.interactive else "") + "/>")
         for m in range(12):
             a = (pd.Timestamp(2021, m + 1, 1).dayofyear - 1) / 365 * 2 * math.pi
             p1, p2 = pol(R0 - 4, a), pol(R1 + 6, a)

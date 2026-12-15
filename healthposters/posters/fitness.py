@@ -1,6 +1,7 @@
 """The fitness line: every fitness signal in the export folded into one score over time."""
 from __future__ import annotations
 
+from ..dates import when as fmt_when
 import numpy as np
 import pandas as pd
 
@@ -55,8 +56,8 @@ class FitnessLine(Poster):
         now_d = S.last_valid_index(); now = S[now_d]
         best_d = S.idxmax(); worst_d = S.idxmin()
         yr = S.get(now_d - pd.Timedelta(days=365))
-        stats = [("Now", f"{now:.0f}", f"{now_d:%-d %b %Y}"), ("Best stretch", f"{S.max():.0f}", f"4 weeks to {best_d:%-d %b %Y}"),
-                 ("Lowest", f"{S.min():.0f}", f"{worst_d:%-d %b %Y}")]
+        stats = [("Now", f"{now:.0f}", f"{fmt_when(now_d, '%-d %b %Y')}"), ("Best stretch", f"{S.max():.0f}", f"4 weeks to {fmt_when(best_d, '%-d %b %Y')}"),
+                 ("Lowest", f"{S.min():.0f}", f"{fmt_when(worst_d, '%-d %b %Y')}")]
         if yr is not None and pd.notna(yr):
             stats.append(("A year earlier", f"{yr:.0f}", f"{'up' if now >= yr else 'down'} {abs(now - yr):.0f} since"))
         heading = None
@@ -149,7 +150,7 @@ class FitnessLine(Poster):
                 if len(tv) and (d + pd.Timedelta(days=6) - tv.index[-1]).days < 7:
                     parts = f"Trend {tv.iat[-1]:.0f} | " + parts
                 g += (f'<rect x="{X(max(d, t0)):.1f}" y="14" width="{max(1.0, 7 / span * (CW - x0 - 6)):.2f}" height="{Y(0) - 14:.1f}" fill="transparent"'
-                      + tip(f"Week of {d:%-d %b %Y} | Score {r.score:.0f} | {parts}", day=d + pd.Timedelta(days=3)) + "/>")
+                      + tip(f"Week of {fmt_when(d, '%-d %b %Y')} | Score {r.score:.0f} | {parts}", day=d + pd.Timedelta(days=3)) + "/>")
         main = svg(CW, CH, g, "Fitness score over time")
 
         # ---- the braid: one lane per component

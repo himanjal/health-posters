@@ -1,6 +1,7 @@
 """Second wave of posters: heart-rate clock, a day in each country, sleep by country, travel arcs."""
 from __future__ import annotations
 
+from ..dates import when as fmt_when
 import math
 from zoneinfo import ZoneInfo
 
@@ -382,7 +383,7 @@ class StepsBarcode(Poster):
                 x = x0 + (d.dayofyear - 1) * cw
                 nm = P.name.get(d)
                 hits += (f'<rect x="{x:.2f}" y="{i * rowh:.1f}" width="{cw:.2f}" height="{rowh - 12:.1f}" fill="transparent"'
-                         + tip(f"{d:%a %-d %b %Y} | {v:,.0f} steps" + (f" | {nm}" if nm and nm != "Not recorded" else ""), day=d) + "/>")
+                         + tip(f"{fmt_when(d, '%a %-d %b %Y')} | {v:,.0f} steps" + (f" | {nm}" if nm and nm != "Not recorded" else ""), day=d) + "/>")
         regs = sorted(set(P.region.fillna("Unknown")), key=list(REGION_COLORS).index)
         body = legend(regs) + svg(736, len(years) * rowh + 8, grid + bars + ann + hits, "Daily steps, one bar per day, coloured by region")
         over = int((s > cap).sum())

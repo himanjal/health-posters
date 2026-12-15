@@ -300,3 +300,16 @@ def test_poster_order_and_fitness_trend(apple):
     off = render_one(apple, Options(params={"fitness": {"trend": "0"}}), "fitness")[0][1]
     assert "3-month trend" in on and "Heading" in on and "stroke-dasharray=\"6 3\"" in on
     assert "3-month trend" not in off and "Heading" not in off
+
+
+def test_dates_portable_to_windows():
+    # strftime's %-d / %-I crash on Windows: dates go through healthposters.dates.when instead
+    import pathlib
+    import re
+    root = pathlib.Path(__file__).resolve().parent.parent / "healthposters"
+    bad = [f"{p.name}:{i}" for p in root.rglob("*.py") if p.name != "dates.py"
+           for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+           if re.search(r"%-[a-zA-Z]", line) and "when(" not in line]
+    assert not bad, bad
+    from healthposters.dates import when
+    assert when("2025-01-05 19:05", "%a %-d %b %Y, %-I:%M%p") == "Sun 5 Jan 2025, 7:05PM"

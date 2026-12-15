@@ -7,6 +7,7 @@ routes, and activity rings. No real person's data is involved.
 """
 from __future__ import annotations
 
+from .dates import when as fmt_when
 import math
 import random
 import zipfile
@@ -185,7 +186,7 @@ def make_demo(path: str, seed: int = 7) -> str:
                 stats += f'<WorkoutStatistics type="HKQuantityTypeIdentifier{dtype}" startDate="{_ts(st)}" endDate="{_ts(en)}" sum="{km:.2f}" unit="km"/>'
             route = ""
             if km and (kind != "Running" or rnd.random() < 0.35):
-                name = f"route_{st:%Y-%m-%d_%-I.%M%p}.gpx"
+                name = f"route_{fmt_when(st, '%Y-%m-%d_%-I.%M%p')}.gpx"
                 routes[name] = _gpx(_route(rnd, la, lo, km, climb, base_ele + 10), st)
                 route = (f'<WorkoutRoute sourceName="{W}" startDate="{_ts(st)}" endDate="{_ts(en)}"><FileReference path="/workout-routes/{name}"/></WorkoutRoute>')
             workouts.append(f'<Workout workoutActivityType="HKWorkoutActivityType{kind}" duration="{mins:.1f}" durationUnit="min" sourceName="{W}" startDate="{_ts(st)}" endDate="{_ts(en)}">'
