@@ -29,13 +29,16 @@ A poster whose data is missing is skipped, and the app tells you why.
 Python 3.10+.
 
 ```bash
-git clone https://github.com/<you>/health-posters.git
+git clone https://github.com/himanjal/health-posters.git
 cd health-posters
-pip install -e ".[all]"          # web app + PDF/PNG + Garmin GPS + offline geocoding
-playwright install chromium      # one-time browser download for PDF/PNG
+python3 -m venv .venv && source .venv/bin/activate   # macOS/Linux; on Windows: .venv\Scripts\activate
+python -m pip install -e ".[all]"     # web app + PDF/PNG + Garmin GPS + offline geocoding
+python -m playwright install chromium # one-time browser download for PDF/PNG
 ```
 
-The minimal install (`pip install -e .`) previews posters as HTML. The extras are:
+In a new terminal, run `source .venv/bin/activate` again before using `healthposters`.
+
+The minimal install (`python -m pip install -e .`) previews posters as HTML. The extras are:
 
 | Extra | Adds |
 |---|---|
@@ -130,7 +133,7 @@ GPS `tracks`. A new data source means writing one loader that fills that model.
 ## Tests
 
 ```bash
-pip install -e ".[dev,render]"
+python -m pip install -e ".[dev,render]"
 pytest
 ```
 

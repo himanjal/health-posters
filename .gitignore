@@ -4,6 +4,6 @@ __pycache__/
 .pytest_cache/
 build/
 dist/
-posters/
+/posters/
 *.zip
 export.xml

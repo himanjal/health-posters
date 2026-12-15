@@ -1,0 +1,27 @@
+"""Poster registry. Import a module here to make its posters available."""
+from __future__ import annotations
+
+from .base import REGISTRY, Options
+from . import core  # noqa: F401  (registers the core posters)
+
+
+def catalogue(data) -> list[dict]:
+    """Every registered poster with whether this data can make it."""
+    out = []
+    for pid, cls in REGISTRY.items():
+        ok, why = cls.available(data)
+        out.append({"id": pid, "title": cls.title, "description": cls.description, "available": bool(ok), "reason": "" if ok else why})
+    return out
+
+
+def generate(data, opts: Options | None = None, ids: list[str] | None = None) -> list[tuple[str, str]]:
+    """Render posters to HTML fragments. Returns [(slug, html), ...]."""
+    opts = opts or Options()
+    pages = []
+    for pid, cls in REGISTRY.items():
+        if ids and pid not in ids:
+            continue
+        ok, _ = cls.available(data)
+        if ok:
+            pages += cls.render(data, opts)
+    return pages
