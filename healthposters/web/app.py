@@ -74,6 +74,51 @@ def _opts_from(form) -> dict:
             "events": [(d, l) for d, l in _parse_lines(form.get("events", ""), 2)]}
 
 
+def _safe_rel(name: str) -> str:
+    """A dropped file's relative path (folder drops keep theirs), made safe to write under the job folder."""
+    from werkzeug.utils import secure_filename
+    parts = [secure_filename(p) or "_" for p in name.replace("\\", "/").split("/") if p not in ("", ".", "..")]
+    return os.path.join(*parts) if parts else "upload"
+
+
+def _save_upload(files, d) -> tuple[str, str]:
+    """Save what was dropped: one file (a zip or export.xml) or many (an unzipped export, a folder,
+    or export.xml with its route files). Returns (path to load, name to show)."""
+    if len(files) == 1:
+        f = files[0]
+        ext = ".zip" if f.filename.lower().endswith(".zip") else os.path.splitext(f.filename)[1].lower()
+        if ext not in (".zip", ".xml"):
+            raise ValueError("That doesn't look like a health export: drop export.zip from the Health app, or Garmin's zip.")
+        path = os.path.join(d, "upload" + ext)
+        f.save(path)
+        return path, os.path.basename(f.filename)
+    root = os.path.join(d, "upload")
+    for f in files:
+        dest = os.path.join(root, _safe_rel(f.filename))
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        f.save(dest)
+    tops = {f.filename.replace("\\", "/").split("/")[0] for f in files}
+    name = tops.pop() if len(tops) == 1 and any("/" in f.filename for f in files) else f"{len(files)} files"
+    xml = None
+    for dirpath, _, names in os.walk(root):
+        for n in names:
+            if n.lower() == "export.xml" and (xml is None or len(dirpath) < len(os.path.dirname(xml))):
+                xml = os.path.join(dirpath, n)
+    if xml:
+        base = os.path.dirname(xml)
+        routes = os.path.join(base, "workout-routes")
+        for dirpath, _, names in os.walk(root):        # route files dropped loose next to export.xml
+            for n in names:
+                if n.lower().endswith(".gpx") and not os.path.abspath(dirpath).startswith(os.path.abspath(routes)):
+                    os.makedirs(routes, exist_ok=True)
+                    shutil.move(os.path.join(dirpath, n), os.path.join(routes, n))
+        return base, name
+    zips = [f for f in files if f.filename.lower().endswith(".zip")]
+    if len(zips) == 1 and len(files) == 1:
+        return os.path.join(root, _safe_rel(zips[0].filename)), name
+    return root, name                                  # e.g. an unzipped Garmin export
+
+
 def _build(jid):
     """(Re)generate poster HTML from the parsed data and the job's options."""
     d = _job_dir(jid)
@@ -132,26 +177,31 @@ def create_app() -> Flask:
 
     @app.post("/jobs")
     def new_job():
+        files = [f for f in request.files.getlist("export") if f and f.filename]
+        sample = bool(request.form.get("sample"))
+        form = request.form.to_dict()
+        if sample:
+            form.setdefault("person", "Alex")
+            form["person"] = form["person"].strip() or "Alex"
+            form["home"] = (form.get("home") or "").strip() or "US"
+        elif not files:
+            return redirect(url_for("index", error="Drop your export (the zip, or the unzipped folder) onto the page first."))
+        elif not (form.get("person") or "").strip() or not (form.get("home") or "").strip():
+            return redirect(url_for("index", error="Add the name for the posters and your home country."))
         jid = uuid.uuid4().hex[:12]
         d = _job_dir(jid)
         os.makedirs(d)
-        f = request.files.get("export")
-        local = (request.form.get("path") or "").strip()
-        if f and f.filename:
-            path = os.path.join(d, "upload" + (".zip" if f.filename.lower().endswith(".zip") else os.path.splitext(f.filename)[1]))
-            f.save(path)
-            name = f.filename
-        elif request.form.get("sample"):
-            from ..demo import make_demo
-            path = make_demo(os.path.join(d, "sample-export.zip"))
-            name = "Sample data (Alex, made up)"
-        elif local and os.path.exists(os.path.expanduser(local)):
-            path = os.path.expanduser(local)
-            name = os.path.basename(path.rstrip("/"))
-        else:
-            shutil.rmtree(d)
-            return redirect(url_for("index", error="Choose an export file, or give the path to one on this computer."))
-        _save_meta(jid, status="loading", message="Starting", progress=0, name=name, created=time.time(), options=_opts_from(request.form))
+        try:
+            if sample:
+                from ..demo import make_demo
+                path = make_demo(os.path.join(d, "sample-export.zip"))
+                name = "Sample data (Alex, made up)"
+            else:
+                path, name = _save_upload(files, d)
+        except ValueError as e:
+            shutil.rmtree(d, ignore_errors=True)
+            return redirect(url_for("index", error=str(e)))
+        _save_meta(jid, status="loading", message="Starting", progress=0, name=name, created=time.time(), options=_opts_from(form))
         threading.Thread(target=_run, args=(jid, path), daemon=True).start()
         return redirect(url_for("job", jid=jid))
 
@@ -167,7 +217,11 @@ def create_app() -> Flask:
 
     @app.post("/jobs/<jid>/options")
     def options(jid):
-        _save_meta(jid, options=_opts_from(request.form), status="building")
+        new = _opts_from(request.form)
+        old = _meta(jid).get("options") or {}
+        new["person"] = new["person"] or old.get("person", "")     # name and home are required: keep them if left blank
+        new["home"] = new["home"] or old.get("home")
+        _save_meta(jid, options=new, status="building")
         try:
             _build(jid)
         except Exception as e:
@@ -252,6 +306,10 @@ def create_app() -> Flask:
 
 
 BASE_CSS = """
+.drop{border:2px dashed var(--line);border-radius:14px;padding:28px 18px;text-align:center;cursor:pointer;display:flex;flex-direction:column;gap:6px;align-items:center;margin:8px 0 12px;transition:border-color .15s,background .15s}
+.drop:hover,.drop:focus-visible,.drop.over{border-color:var(--acc);background:rgba(210,87,43,.06);outline:none}
+.drop.has{border-style:solid;border-color:var(--ink)}.drop.need{border-color:#c0392b}
+.drop .drop-ico{font-size:28px;line-height:1;opacity:.6}.drop b{font-size:17px}.drop .bar{width:100%;margin-top:8px}
 :root{--bg:#F4F0E8;--ink:#1F2A26;--sub:#5E6660;--line:#DCD5C6;--acc:#D2572B;--panel:#FFFFFF}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'DM Sans',system-ui,sans-serif}
 .w{max-width:1180px;margin:0 auto;padding:28px 20px 60px}
@@ -275,12 +333,13 @@ ul.clean{list-style:none;padding:0;margin:0}ul.clean li{padding:6px 0;border-bot
 """
 
 OPTIONS_FORM = """
-<label for="person">Name on the posters <small>(optional)</small></label>
-<input type="text" id="person" name="person" value="{{ o.get('person','') }}" placeholder="e.g. Alex">
+<label for="person">Name on the posters</label>
+<input type="text" id="person" name="person" value="{{ o.get('person','') }}" placeholder="e.g. Alex" required maxlength="40">
 <label for="units">Units</label>
 <select id="units" name="units"><option value="imperial" {{ 'selected' if o.get('units','imperial')=='imperial' }}>Miles and feet</option><option value="metric" {{ 'selected' if o.get('units')=='metric' }}>Kilometres and metres</option></select>
 <label for="home">Home country <small>(fills days with no recorded location)</small></label>
-<select id="home" name="home"><option value="">Don’t fill</option>{% for c in countries %}<option value="{{c}}" {{ 'selected' if o.get('home')==c }}>{{ country_name(c) }}</option>{% endfor %}</select>
+<select id="home" name="home" required><option value="" disabled {{ '' if o.get('home') else 'selected' }}>Choose your home country</option>{% for c in countries %}<option value="{{c}}" {{ 'selected' if o.get('home')==c }}>{{ country_name(c) }}</option>{% endfor %}</select>
+<p class="muted" style="margin:14px 0 0">Optional:</p>
 <label for="overrides">Trips to add by hand <small>one per line: start, end, country code</small></label>
 <textarea id="overrides" name="overrides" placeholder="2018-12-27, 2019-01-14, IN">{% for a,b,c in o.get('overrides',[]) %}{{a}}, {{b}}, {{c}}
 {% endfor %}</textarea>
@@ -297,15 +356,62 @@ INDEX = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name
 <h1>Health posters</h1><p class="sub">Turn an Apple Health or Garmin export into print-ready infographic posters. Everything stays on this computer.</p>
 {% if request.args.get('error') %}<p class="warn">{{ request.args.get('error') }}</p>{% endif %}
 {% if not pw[0] %}<p class="warn">Previews work, but PDF and PNG downloads need Playwright: <code>pip install playwright &amp;&amp; playwright install chromium</code></p>{% endif %}
-<form class="card two" method="post" action="/jobs" enctype="multipart/form-data">
+<form class="card two" method="post" action="/jobs" enctype="multipart/form-data" novalidate>
 <div><h2 style="margin-top:0">1 · Your export</h2>
-<label for="export">Export file <small>Apple: export.zip from the Health app · Garmin: the zip from “Export Your Data”</small></label>
-<input type="file" id="export" name="export" accept=".zip,.xml">
-<label for="path">…or the path to it on this computer <small>(faster for multi-GB exports)</small></label>
-<input type="text" id="path" name="path" placeholder="~/Downloads/export.zip">
+<div id="drop" class="drop" tabindex="0" role="button" aria-describedby="drophelp">
+<div class="drop-ico" aria-hidden="true">⤓</div>
+<b id="dropmsg">Drop your export here</b>
+<span id="drophelp" class="muted">export.zip from the Health app, Garmin's zip, or the unzipped folder · or <u>click to choose</u> (<a href="#" id="pickdir" style="color:inherit">a folder</a>)</span>
+<div class="bar" id="upbar" hidden><i></i></div>
+<input type="file" id="export" name="export" accept=".zip,.xml,.gpx,.json,.fit" multiple hidden>
+<input type="file" id="exportdir" webkitdirectory multiple hidden>
+</div>
 <p class="muted">How to export: on iPhone, Health → your picture → Export All Health Data. On Garmin, account.garmin.com → Data Management → Export Your Data.</p>
 <div class="row"><button type="submit" class="acc">Make my posters</button><button type="submit" name="sample" value="1" class="btn alt" formnovalidate>Try it with sample data</button></div></div>
-<div><h2 style="margin-top:0">2 · Options <small>(change later)</small></h2>{% set o = {} %}""" + OPTIONS_FORM + """</div></form>
+<div><h2 style="margin-top:0">2 · About you <small>(change later)</small></h2>{% set o = {} %}""" + OPTIONS_FORM + """</div></form>
+<script>{
+const form=document.querySelector('form[action="/jobs"]'), zone=document.getElementById('drop'), msg=document.getElementById('dropmsg'),
+      input=document.getElementById('export'), dir=document.getElementById('exportdir'), bar=document.getElementById('upbar');
+let picked=[];   // [{file, path}]
+const size=n=>n>1e9?(n/1e9).toFixed(1)+' GB':n>1e6?(n/1e6).toFixed(0)+' MB':Math.max(1,Math.round(n/1e3))+' KB';
+const show=()=>{if(!picked.length){msg.textContent='Drop your export here';zone.classList.remove('has');return}
+  const tot=picked.reduce((a,p)=>a+p.file.size,0), top=new Set(picked.map(p=>p.path.split('/')[0]));
+  msg.textContent=(picked.length===1?picked[0].file.name:(top.size===1&&picked[0].path.includes('/')?[...top][0]+' · ':'')+picked.length+' files')+' · '+size(tot);
+  zone.classList.add('has')};
+const take=list=>{picked=list;show()};
+async function walk(entry,prefix){
+  if(entry.isFile)return [await new Promise((ok,no)=>entry.file(f=>ok({file:f,path:prefix+f.name}),no))];
+  if(!entry.isDirectory)return [];
+  const rd=entry.createReader(), out=[];let batch;
+  do{batch=await new Promise((ok,no)=>rd.readEntries(ok,no));for(const e of batch)out.push(...await walk(e,prefix+entry.name+'/'))}while(batch.length);
+  return out}
+zone.addEventListener('click',e=>{if(e.target.id!=='pickdir')input.click()});
+zone.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();input.click()}});
+document.getElementById('pickdir').addEventListener('click',e=>{e.preventDefault();e.stopPropagation();dir.click()});
+input.addEventListener('change',()=>take([...input.files].map(f=>({file:f,path:f.name}))));
+dir.addEventListener('change',()=>take([...dir.files].map(f=>({file:f,path:f.webkitRelativePath||f.name}))));
+['dragenter','dragover'].forEach(t=>zone.addEventListener(t,e=>{e.preventDefault();zone.classList.add('over')}));
+['dragleave','drop'].forEach(t=>zone.addEventListener(t,e=>{e.preventDefault();zone.classList.remove('over')}));
+addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>e.preventDefault());   // a missed drop doesn't open the file
+zone.addEventListener('drop',async e=>{
+  const items=[...(e.dataTransfer.items||[])].map(i=>i.webkitGetAsEntry&&i.webkitGetAsEntry()).filter(Boolean);
+  if(items.length){const all=[];for(const it of items)all.push(...await walk(it,''));take(all.filter(p=>!p.path.split('/').pop().startsWith('.')))}
+  else take([...e.dataTransfer.files].map(f=>({file:f,path:f.name})))});
+form.addEventListener('submit',e=>{
+  if(e.submitter&&e.submitter.name==='sample')return;          // sample data: a normal submit
+  e.preventDefault();
+  if(!picked.length){zone.classList.add('need');msg.textContent='Drop your export here first';zone.focus();return}
+  if(!form.reportValidity())return;
+  const fd=new FormData();
+  for(const [k,v] of new FormData(form))if(!(v instanceof File))fd.append(k,v);
+  for(const p of picked)fd.append('export',p.file,p.path);
+  const x=new XMLHttpRequest();x.open('POST','/jobs');
+  bar.hidden=false;form.querySelectorAll('button').forEach(b=>b.disabled=true);
+  x.upload.onprogress=ev=>{if(ev.lengthComputable){bar.firstElementChild.style.width=(ev.loaded/ev.total*100)+'%';msg.textContent='Uploading to this computer’s app… '+Math.round(ev.loaded/ev.total*100)+'%'}};
+  x.onload=()=>{location.href=x.responseURL||'/'};
+  x.onerror=()=>{msg.textContent='Upload failed. Is the app still running?';form.querySelectorAll('button').forEach(b=>b.disabled=false)};
+  x.send(fd)});
+}</script>
 {% if jobs %}<h2>Earlier exports</h2><ul class="clean">{% for jid,m in jobs %}<li><a href="/jobs/{{jid}}">{{ m.get('name','export') }}</a> · {{ m.get('status') }} · {{ (m.get('summary') or {}).get('first_day','') }} – {{ (m.get('summary') or {}).get('last_day','') }}</li>{% endfor %}</ul>{% endif %}
 <p class="muted">v{{version}}</p></div></body></html>"""
 

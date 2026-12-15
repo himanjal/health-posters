@@ -89,8 +89,8 @@ healthposters serve              # opens http://127.0.0.1:8765
 1. Export your data:
    - **Apple:** iPhone → Health → your picture → *Export All Health Data*. AirDrop or save the `export.zip`.
    - **Garmin:** account.garmin.com → *Data Management* → *Export Your Data*. Garmin emails a zip link.
-2. Choose the file, or paste its path (faster for multi-GB Apple exports).
-3. Optional: your name, units, a **home country** to fill days with no recorded location, **trips** to add by hand
+2. Drop the export onto the page: the zip, the unzipped folder, or several files at once (or click to choose).
+3. Your name for the posters and your **home country** (fills days with no recorded location). Optional: units, **trips** to add by hand
    (`2018-12-27, 2019-01-14, IN`), **chapters** to compare (`Old job, 2021-01-01, 2024-02-29`), and **moments** to label on timelines (`2024-01-15, Left my job`).
 4. Preview, change options and redraw (no re-reading), then download single posters or everything as a zip.
 

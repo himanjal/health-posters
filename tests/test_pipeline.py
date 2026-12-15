@@ -146,7 +146,7 @@ def test_web_app(apple, tmp_path, monkeypatch):
     c = app.test_client()
     assert c.get("/").status_code == 200
     with open(apple, "rb") as f:
-        r = c.post("/jobs", data={"export": (f, "export.zip"), "person": "Test", "units": "metric"}, content_type="multipart/form-data")
+        r = c.post("/jobs", data={"export": (f, "export.zip"), "person": "Test", "units": "metric", "home": "US"}, content_type="multipart/form-data")
     assert r.status_code == 302
     jid = r.headers["Location"].rstrip("/").split("/")[-1]
     for _ in range(120):
@@ -233,3 +233,45 @@ def test_diagnose_runs(apple, capsys):
     diagnose(apple, home="US")
     out = capsys.readouterr().out
     assert "stretches without a recorded location" in out
+
+
+def test_upload_folder_files_and_required_fields(apple, tmp_path, monkeypatch):
+    import io
+    import zipfile
+    monkeypatch.setenv("HEALTHPOSTERS_HOME", str(tmp_path))
+    import importlib
+    import healthposters.web.app as webapp
+    importlib.reload(webapp)
+    c = webapp.create_app().test_client()
+    page = c.get("/").data.decode()
+    assert 'id="drop"' in page and 'name="path"' not in page
+    assert 'id="person" name="person"' in page and "required" in page.split('id="person"')[1].split(">")[0]
+    z = zipfile.ZipFile(apple)
+    members = {n: z.read(n) for n in z.namelist() if not n.endswith("/")}
+
+    def post(files, **form):
+        data = {"export": [(io.BytesIO(b), n) for n, b in files.items()], "units": "metric", **form}
+        return c.post("/jobs", data=data, content_type="multipart/form-data")
+    # name and home are required
+    r = post({"export.zip": open(apple, "rb").read()}, person="A")
+    assert r.status_code == 302 and "error=" in r.headers["Location"]
+    r = post({"export.zip": open(apple, "rb").read()}, home="US")
+    assert "error=" in r.headers["Location"]
+    # not an export
+    r = post({"photo.jpg": b"x"}, person="A", home="US")
+    assert "error=" in r.headers["Location"]
+    # the unzipped folder, dropped whole (paths kept), and export.xml with its routes dropped loose
+    loose = {n.split("/")[-1]: b for n, b in members.items()}
+    for files in (members, loose):
+        r = post(files, person="A", home="US")
+        jid = r.headers["Location"].rstrip("/").split("/")[-1]
+        assert "error" not in r.headers["Location"]
+        for _ in range(120):
+            s = c.get(f"/jobs/{jid}/status").get_json()
+            if s["status"] in ("ready", "error"):
+                break
+            time.sleep(0.5)
+        assert s["status"] == "ready", s
+        from healthposters.web.explore import load_job_data
+        data = load_job_data(jid, webapp._job_dir, webapp._meta)
+        assert len(data.tracks) == 8          # route files found either way
