@@ -265,7 +265,7 @@ def _fit_tracks(F, acts):
     for fname, blob in blobs:
         try:
             ff = FitFile(io.BytesIO(blob))
-            lat, lon, ele, t0, sport = [], [], [], None, "other"
+            lat, lon, ele, t0, sport, ts, hrs = [], [], [], None, "other", [], []
             for m in ff.get_messages(["record", "sport", "session"]):
                 if m.name in ("sport", "session"):
                     s = m.get_value("sport")
@@ -278,9 +278,14 @@ def _fit_tracks(F, acts):
                 lat.append(v["position_lat"] * semi); lon.append(v["position_long"] * semi)
                 ele.append(v.get("enhanced_altitude") or v.get("altitude") or np.nan)
                 t0 = t0 or v.get("timestamp")
+                stamp = v.get("timestamp")
+                ts.append(pd.Timestamp(stamp, tz="UTC").timestamp() if stamp is not None else np.nan)
+                hrs.append(v.get("heart_rate") if v.get("heart_rate") is not None else np.nan)
             if len(lat) < 20:
                 continue
-            t = Track(id=fname, start=t0, kind=sport, lat=np.array(lat), lon=np.array(lon), ele=np.array(ele, dtype=float))
+            tt = pd.Series(ts, dtype=float).interpolate(limit_direction="both").to_numpy()
+            t = Track(id=fname, start=t0, kind=sport, lat=np.array(lat), lon=np.array(lon), ele=np.array(ele, dtype=float),
+                      t=tt if np.isfinite(tt).all() else None, hr=np.array(hrs, dtype=float))
             t.distance_km = t.path_km()
             sm = pd.Series(t.ele).rolling(15, center=True, min_periods=3).median()
             t.ascent_m = float(sm.diff().clip(lower=0).sum())

@@ -78,6 +78,14 @@ def main(exe):
         check(len(meta.get("views", [])) >= 15, "dashboard API lists the views")
         v = json.loads(get(job + "/api/view/fitness")[2])
         check(v.get("available") and v["pages"], "dashboard draws the fitness line")
+        hp = get(job + "/hikes")[2].decode()
+        for a in re.findall(r'(?:href|src)="(/[^"]+\.(?:css|js)[^"]*)"', hp):
+            st, ct, body, _ = get(base + a)
+            check(st == 200 and len(body) > 1000, f"hikes page {a} served ({len(body)} bytes)")
+        hk = json.loads(get(job + "/api/hikes")[2])["hikes"]
+        check(len(hk) > 20, f"{len(hk)} hikes listed")
+        d = json.loads(get(f"{job}/api/hikes/{hk[0]['id']}")[2])
+        check(len(d.get("pts", [])) > 50, "a hike's route and profile")
         st, ct, body, _ = get(f"{job}/file/{posters[0]}.pdf", timeout=180)
         check(st == 200 and body[:4] == b"%PDF", f"PDF made with this computer's Chrome ({len(body)} bytes)")
         print("all good")

@@ -299,7 +299,7 @@ EXPLORE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="{{ url_for('asset', name='explore.css') }}?v={{ version }}"></head>
 <body data-job="{{ jid }}" data-can-export="{{ 1 if pw[0] else 0 }}">
-<header class="top"><a href="/jobs/{{jid}}" class="back">← Posters &amp; settings</a><b class="name">{{ m.get('name','Your export') }}</b><span class="spacer"></span>
+<header class="top"><a href="/jobs/{{jid}}" class="back">← Posters &amp; settings</a>{% if (m.get('summary') or {}).get('tracks') %}<a href="/jobs/{{jid}}/hikes" class="back">Hikes</a>{% endif %}<b class="name">{{ m.get('name','Your export') }}</b><span class="spacer"></span>
 <span id="scope" class="scope" aria-live="polite"></span><button id="reset" class="ghost" type="button">Clear filters</button></header>
 <div class="layout">
 <nav id="views" class="views" aria-label="Views"></nav>

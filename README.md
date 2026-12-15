@@ -113,6 +113,27 @@ Each export gets a dashboard (**Open the dashboard →** on the results page, or
 - **Export** the current view, with your filters and settings, as PDF, PNG or HTML.
 - The whole state lives in the URL, so **Copy link** gives you a bookmark of exactly this view.
 
+### Hikes
+
+Every hiking workout with a GPS route gets its own page (**Your hikes →** on the results page, or `/jobs/<id>/hikes`).
+A list of your hikes on the left drives three views:
+
+![One hike: a five-day trek](docs/hikes.png)
+
+
+- **All hikes:** climbing rate hike by hike, with a trend line; climbing rate by altitude band (every 1,000, 3,000 or
+  5,000 ft, or 300, 1,000 or 1,500 m), one line per year; average heart rate hike by hike; and totals year by year.
+- **One hike:** the route map and the elevation profile, linked (hover one to see the spot on the other, with
+  distance, time, elevation, heart rate, pace and grade), mile or kilometre splits, heart-rate zones, time going up
+  against time coming down and, for a trek, each day with where you slept. **Rename** a hike to give it a name.
+- **Compare:** tick hikes to compare them. Elevation gained against hours moving puts every hike on one graph, and you
+  can compare going up with coming down. Walks of the same route are marked ×N: one click compares them all, mile by mile.
+
+Recordings are joined into whole hikes. A recording that starts within 2 hours and 300 m of where the last one
+stopped is the same outing (an accidental stop). One that starts within 36 hours and 1 km of the last finish
+continues a multi-day trek. This applies only if the trek had moved on, so day hikes from the same hotel stay separate.
+Exports loaded with an older version need loading again for this page (it needs each point's time).
+
 ### Sample data
 
 ```bash
@@ -207,6 +228,11 @@ write(pages, "posters", formats=("pdf", "png"), dpi=300)
 - **Home country** fills days with no location that are probably at home: before your first or after your last recorded place, gaps of three weeks or more, and gaps next to a home day, except days whose own clues (stand hours, daylight) rule home out. A short gap between two foreign places (often a trek with the watch charging overnight) stays unknown; add it as a trip if you know it.
 - **Sleep:** asleep time per night as detected by the watch; nights with under 2 hours are dropped (the watch was probably charging).
 - **Climbing and highest point:** from GPS altitude of recorded activities, smoothed; GPS altitude can be off by a few hundred feet.
+- **Hikes.** Elevation is smoothed (a rolling median, then a mean) before the climbing is added up. *Moving* time leaves out
+  stops (gaps over 5 minutes, or slower than 0.4 km/h). *Climbing rate* is height gained per hour on slopes steeper than 4%.
+  *Going up* and *coming down* count moving time on slopes steeper than +3% and −3%. Heart rate at each point is the
+  nearest watch reading within two minutes. Single-day hikes that start and finish within 300 m of each other, and are
+  within 15% of the same length, count as the same route.
 - **Fitness score.** Each measure (VO2 max 25%, resting heart rate 20%, HRV 15%, steps 15%, exercise minutes 10%,
   sleep 10%, walking speed 5%) is smoothed over a trailing window (28 days by default), then scored 0–100 as its
   percentile within *your own* history, flipped where lower is better (resting heart rate). The score is the weighted
