@@ -8,6 +8,7 @@ import sys
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="healthposters", description="Infographic posters from Apple Health or Garmin exports.")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("app", help="Run as the desktop app: a small window, and the web app in your browser")
     s = sub.add_parser("serve", help="Run the local web app")
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--host", default="127.0.0.1")
@@ -31,13 +32,22 @@ def main(argv=None):
     dg.add_argument("--home", default=None, help="home country code, as set in the app")
     dg.add_argument("--trip", action="append", default=[], help="start,end,CC already added (repeatable)")
     dg.add_argument("--range", default=None, help="only this stretch: START,END")
+    dm = sub.add_parser("demo", help="Write a made-up sample Apple Health export to try the app with")
+    dm.add_argument("out", nargs="?", default="sample-export.zip")
     a = ap.parse_args(argv)
+    if a.cmd == "demo":
+        from .demo import make_demo
+        print("Wrote", make_demo(a.out), "(four years of a fictional person's data)")
+        return
     if a.cmd == "diagnose":
         from .diagnose import diagnose
         split = lambda xs: [tuple(p.strip() for p in x.split(",")) for x in xs]
         diagnose(a.export, a.home, split(a.trip), only=tuple(a.range.split(",")) if a.range else None)
         return
 
+    if a.cmd == "app":
+        from .desktop import main as app
+        return app()
     if a.cmd == "serve":
         from .web.app import main as serve
         serve(a.host, a.port, not a.no_browser)

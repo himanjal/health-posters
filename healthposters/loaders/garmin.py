@@ -23,11 +23,17 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
-from ..geo import have_geocoder, latlon_countries
-from ..model import HealthData, Track
+from ..geo import latlon_countries
+from ..model import HealthData, Track, workout_kind
 
 KIND = {"hiking": "hiking", "walking": "walking", "running": "running", "trail_running": "running",
         "cycling": "cycling", "road_biking": "cycling", "mountain_biking": "cycling", "mountaineering": "hiking"}
+
+
+def _atype(v) -> str:
+    if isinstance(v, dict):
+        v = v.get("typeKey") or v.get("type") or "other"
+    return str(v).lower()
 
 
 def _get(d: dict, *keys, default=None):
@@ -126,6 +132,9 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
             if rhr: row["rhr"] = float(rhr)
             kcal = _get(r, "activeKilocalories")
             if kcal is not None: row["active_kcal"] = float(kcal)
+            mod, vig = _get(r, "moderateIntensityMinutes"), _get(r, "vigorousIntensityMinutes")
+            if mod is not None or vig is not None:
+                row["exercise_min"] = float(mod or 0) + float(vig or 0)
     for name in F.match("MaxMetData"):
         for r in _flatten(F.json(name) or []):
             day = str(_get(r, "calendarDate", default=""))[:10]
@@ -158,7 +167,11 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
                 continue
             st, en = st.replace(tzinfo=None), en.replace(tzinfo=None)
             night = (pd.Timestamp(st) - pd.Timedelta(hours=14)).normalize()
-            nights.append({"night": night, "onset": st, "wake": en, "asleep_h": secs / 3600, "tz": None})
+            n = {"night": night, "onset": st, "wake": en, "asleep_h": secs / 3600, "tz": None}
+            if _get(r, "remSleepSeconds") is not None:
+                n.update(deep_h=float(_get(r, "deepSleepSeconds", default=0) or 0) / 3600, rem_h=float(_get(r, "remSleepSeconds", default=0) or 0) / 3600,
+                         core_h=float(_get(r, "lightSleepSeconds", default=0) or 0) / 3600, awake_h=float(_get(r, "awakeSleepSeconds", default=0) or 0) / 3600)
+            nights.append(n)
     if nights:
         nd = pd.DataFrame(nights).drop_duplicates("night").set_index("night").sort_index()
         nd = nd[(nd.asleep_h >= 2) & (nd.asleep_h < 15)]
@@ -177,19 +190,30 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
                 note_offset(st.date().isoformat(), _get(r, "startTimeLocal"), _get(r, "startTimeGmt"))
             dist = _get(r, "distance", default=np.nan)
             # Garmin's summarized export stores distance and elevation in centimetres.
+            dur = _get(r, "duration", "elapsedDuration", default=np.nan)
             acts.append({"date": pd.Timestamp(st.replace(tzinfo=None)).normalize(), "start": st,
-                         "type": str(_get(r, "activityType", "sportType", default="other")).lower(),
+                         "duration_min": float(dur) / 60000 if dur is not None else np.nan,
+                         "kcal": float(_get(r, "calories", default=np.nan) or np.nan),
+                         "avg_hr": float(_get(r, "avgHr", "averageHR", default=np.nan) or np.nan),
+                         "max_hr": float(_get(r, "maxHr", "maxHR", default=np.nan) or np.nan),
+                         "type": _atype(_get(r, "activityType", "sportType", default="other")),
                          "name": _get(r, "name", default=""),
                          "lat": _get(r, "startLatitude", "startLat"), "lon": _get(r, "startLongitude", "startLon"),
                          "distance_km": float(dist) / 1e5 if dist is not None else np.nan,
                          "ascent_m": float(_get(r, "elevationGain", default=np.nan)) / 100})
     if acts:
+        W = pd.DataFrame(acts)
+        W["start"] = [pd.Timestamp(x).tz_localize(None) if pd.Timestamp(x).tzinfo else pd.Timestamp(x) for x in W.start]
+        W["end"] = W.start + pd.to_timedelta(W.duration_min.fillna(0), unit="m")
+        W["type"] = W["type"].str.replace("_", " ").str.title()
+        W["kind"] = W["type"].map(workout_kind)
+        W["tz"] = None
+        W["source"] = "garmin"
+        data.workouts = W[["start", "end", "date", "type", "kind", "duration_min", "distance_km", "kcal", "avg_hr", "max_hr", "tz", "source"]] \
+            .sort_values("start").reset_index(drop=True)
         A = pd.DataFrame(acts)
         A = A[A.lat.notna() & A.lon.notna()]
-        if len(A) and not have_geocoder():
-            data.notes.append("Countries need the optional reverse_geocoder package (pip install 'healthposters[geo]'). "
-                              "Until then, set a home country and add trips by hand.")
-        elif len(A):
+        if len(A):
             A["country"] = latlon_countries([(float(a), float(b)) for a, b in zip(A.lat, A.lon)])
             A = A[A.country.notna()]
             pl = A.groupby("date").country.agg(lambda s: s.mode().iat[0]).to_frame()
@@ -202,7 +226,7 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     data.tracks = _fit_tracks(F, acts)
     if not data.tracks:
         data.notes.append("No GPS tracks read. Install the optional `fitparse` package to read Garmin .fit files.")
-    elif have_geocoder():
+    else:
         pl = data.places if not data.places.empty else pd.DataFrame(columns=["country", "tz", "how"])
         todo = [t for t in data.tracks if t.date not in pl.index]
         for t, cc in zip(todo, latlon_countries([(float(t.lat[0]), float(t.lon[0])) for t in todo])):
@@ -215,7 +239,7 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
         if n:
             data.notes.append(f"{n} days between trips were placed because the watch’s clock matched the country before or after.")
     from .apple import _coverage_notes
-    data.notes += [x for x in _coverage_notes(data) if "reverse_geocoder" not in x]
+    data.notes += _coverage_notes(data)
     progress("Done", 1.0)
     return data
 

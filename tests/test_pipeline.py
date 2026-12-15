@@ -17,21 +17,6 @@ def apple(tmp_path_factory):
     return apple_zip(str(tmp_path_factory.mktemp("a") / "export.zip"))
 
 
-class _FakeRG:
-    """Stand-in for reverse_geocoder in tests (no network or dataset needed)."""
-    @staticmethod
-    def search(points, mode=1, verbose=False):
-        def cc(lat, lon):
-            return "US" if lon < -60 else ("IT" if lon < 30 else ("JP" if lon > 130 else "NP"))
-        return [{"cc": cc(a, b)} for a, b in points]
-
-
-@pytest.fixture(autouse=True)
-def fake_geocoder(monkeypatch):
-    import sys
-    monkeypatch.setitem(sys.modules, "reverse_geocoder", _FakeRG)
-
-
 @pytest.fixture(scope="module")
 def garmin(tmp_path_factory):
     return garmin_zip(str(tmp_path_factory.mktemp("g") / "garmin.zip"))
@@ -68,11 +53,16 @@ def test_garmin_loader(garmin):
     assert set(d.places.country) == {"US", "IT", "NP"}   # from activity coordinates
 
 
-def test_garmin_without_geocoder(garmin, monkeypatch):
-    import sys
-    monkeypatch.setitem(sys.modules, "reverse_geocoder", None)
+def test_bundled_borders():
+    from healthposters.geo import latlon_countries
+    # near borders and coasts, where nearest-city lookups go wrong
+    pts = [(47.61, -122.33), (49.28, -123.12), (27.72, 85.32), (28.61, 77.21), (45.98, 7.66), (40.70, -74.02), (0.0, 0.0)]
+    assert latlon_countries(pts) == ["US", "CA", "NP", "IN", "CH", "US", None]
+
+
+def test_hand_added_places(garmin):
     d = load(garmin)
-    assert d.places.empty and any("reverse_geocoder" in n for n in d.notes)
+    d.places = d.places.iloc[0:0]
     # a home country plus a hand-added trip still gives a steps-by-country poster
     assert generate(d.with_places("US", [("2024-06-01", "2024-06-20", "IT")]), Options(), ["steps_by_country"])
 
@@ -84,7 +74,9 @@ def test_all_core_posters(which, request):
     expected = {"calendar", "wrapped", "resting_hr", "steps_by_country", "chapters"}
     if which == "apple":
         expected |= {"light_paintings", "heart_clock", "travel_arcs"}
-    expected |= {"day_by_country", "sleep_by_country", "steps_barcode"}
+    expected |= {"day_by_country", "sleep_by_country", "steps_barcode", "fitness", "nights", "tree_rings", "sleep_stages", "workouts", "records", "relations"}
+    if which == "apple":
+        expected |= {"week_clock", "rings"}
     for pid in expected:
         assert cat[pid]["available"], (pid, cat[pid]["reason"])
     pages = generate(d, Options(person="Test"))
@@ -154,7 +146,7 @@ def test_web_app(apple, tmp_path, monkeypatch):
     c = app.test_client()
     assert c.get("/").status_code == 200
     with open(apple, "rb") as f:
-        r = c.post("/jobs", data={"export": (f, "export.zip"), "person": "Test", "units": "metric"}, content_type="multipart/form-data")
+        r = c.post("/jobs", data={"export": (f, "export.zip"), "person": "Test", "units": "metric", "home": "US"}, content_type="multipart/form-data")
     assert r.status_code == 302
     jid = r.headers["Location"].rstrip("/").split("/")[-1]
     for _ in range(120):
@@ -185,7 +177,7 @@ def test_apple_gps_routes_add_places(tmp_path):
     from .fixtures import apple_zip
     d = load(apple_zip(str(tmp_path / "e.zip"), days=60))
     gps = d.places[d.places["how"] == "GPS route"]
-    # routes after the last tracked night become places, via the (fake) geocoder
+    # routes after the last tracked night become places, via the bundled borders
     assert len(gps) == 6 and set(gps.country) == {"US", "IT"}
     assert not set(gps.index) & set(d.nights.index)
     assert any("Location known for" in n for n in d.notes)
@@ -241,3 +233,45 @@ def test_diagnose_runs(apple, capsys):
     diagnose(apple, home="US")
     out = capsys.readouterr().out
     assert "stretches without a recorded location" in out
+
+
+def test_upload_folder_files_and_required_fields(apple, tmp_path, monkeypatch):
+    import io
+    import zipfile
+    monkeypatch.setenv("HEALTHPOSTERS_HOME", str(tmp_path))
+    import importlib
+    import healthposters.web.app as webapp
+    importlib.reload(webapp)
+    c = webapp.create_app().test_client()
+    page = c.get("/").data.decode()
+    assert 'id="drop"' in page and 'name="path"' not in page
+    assert 'id="person" name="person"' in page and "required" in page.split('id="person"')[1].split(">")[0]
+    z = zipfile.ZipFile(apple)
+    members = {n: z.read(n) for n in z.namelist() if not n.endswith("/")}
+
+    def post(files, **form):
+        data = {"export": [(io.BytesIO(b), n) for n, b in files.items()], "units": "metric", **form}
+        return c.post("/jobs", data=data, content_type="multipart/form-data")
+    # name and home are required
+    r = post({"export.zip": open(apple, "rb").read()}, person="A")
+    assert r.status_code == 302 and "error=" in r.headers["Location"]
+    r = post({"export.zip": open(apple, "rb").read()}, home="US")
+    assert "error=" in r.headers["Location"]
+    # not an export
+    r = post({"photo.jpg": b"x"}, person="A", home="US")
+    assert "error=" in r.headers["Location"]
+    # the unzipped folder, dropped whole (paths kept), and export.xml with its routes dropped loose
+    loose = {n.split("/")[-1]: b for n, b in members.items()}
+    for files in (members, loose):
+        r = post(files, person="A", home="US")
+        jid = r.headers["Location"].rstrip("/").split("/")[-1]
+        assert "error" not in r.headers["Location"]
+        for _ in range(120):
+            s = c.get(f"/jobs/{jid}/status").get_json()
+            if s["status"] in ("ready", "error"):
+                break
+            time.sleep(0.5)
+        assert s["status"] == "ready", s
+        from healthposters.web.explore import load_job_data
+        data = load_job_data(jid, webapp._job_dir, webapp._meta)
+        assert len(data.tracks) == 8          # route files found either way

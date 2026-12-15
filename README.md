@@ -1,33 +1,59 @@
 # Health posters
 
-Turn an **Apple Health** or **Garmin Connect** export into print-ready infographic
-posters (18×24 in, PDF and PNG up to 300 DPI). It runs as a small web app on your
-own computer: drop in your export, preview the posters, download them. Nothing is
-uploaded anywhere.
+Turn an **Apple Health** or **Garmin Connect** export into an interactive dashboard
+of art-style infographics, and print-ready posters (18×24 in, PDF and PNG up to 300 DPI).
+It runs as a small web app on your own computer: drop in your export, explore it, filter
+it, dive into any day, and download the posters. Nothing is uploaded anywhere.
 
-| Calendar | Year wrapped | Steps by country |
+![The explore dashboard](docs/explore-dashboard.png)
+
+| The fitness line | A thousand nights | The week, hour by hour |
 |---|---|---|
-| ![](docs/example-calendar.png) | ![](docs/example-wrapped-2024.png) | ![](docs/example-steps-by-country.png) |
+| ![](docs/example-fitness-line.png) | ![](docs/example-thousand-nights.png) | ![](docs/example-week-clock.png) |
 
-*(Examples drawn from synthetic sample data.)*
+| Tree rings | Inside the night | Every workout |
+|---|---|---|
+| ![](docs/example-tree-rings.png) | ![](docs/example-inside-the-night.png) | ![](docs/example-every-workout.png) |
+
+| What moves together | Personal bests | Calendar |
+|---|---|---|
+| ![](docs/example-what-moves-together.png) | ![](docs/example-personal-bests.png) | ![](docs/example-calendar.png) |
+
+| Year wrapped | Steps by country |
+|---|---|
+| ![](docs/example-wrapped-2024.png) | ![](docs/example-steps-by-country.png) |
+
+*(Examples drawn from the built-in sample data: a fictional person, not a real export.)*
+
+No export to hand? `healthposters demo` (or **Try it with sample data** in the app) makes a realistic
+four-year sample with travel, a running habit, an injury and a half marathon.
 
 ## The posters
 
 | Poster | What it shows | Needs |
 |---|---|---|
-| **Every day, one square** | Calendar of every day shaded by steps; GPS-activity days outlined | 60+ days of steps |
-| **Year wrapped** | One page per year: steps, biggest day, climbing, highest point, countries, distance, calmest month, typical night, and the year as a bar strip | A year with 120+ days of steps |
-| **The resting heartbeat** | Resting heart rate as a seismograph, one row per year | 60+ days of resting HR |
 | **Steps by country** | Bubble chart, area = total steps per country, plus a table of every country | Locations in 2+ countries |
-| **Chapters / years side by side** | Medians of steps, resting HR, HRV, sleep, walking speed, VO2 max, flights and distance across periods you choose (default: your last three years) | Two periods with data |
-| **Light paintings** | Every GPS route traced as a glowing line on black (hikes if you have 12+, otherwise all activities) | 4+ GPS activities |
-| **The shape of my day** | A 24-hour radial clock of typical heart rate at each time of day, one loop per chapter/year | Intraday heart rate (Apple Watch) |
 | **A day in each country** | Every day as a dot, grouped by country, sorted by the typical day | Locations in 2+ countries |
-| **How I slept, where** | Typical bedtime to waking in each country, shaded by how often you were asleep at each hour | Sleep in 2+ countries |
 | **Every day, every step** | Every day as one bar (height = steps, colour = where you were), one row per year, with your moments and your biggest day labelled | 60+ days of steps |
 | **The journey, one arc at a time** | Every move between places drawn as arcs, plus every stay listed by year | 3+ places |
+| **How I slept, where** | Typical bedtime to waking in each country, shaded by how often you were asleep at each hour | Sleep in 2+ countries |
+| **Inside the night** | The tide of sleep stages through a typical night, and the deep/core/REM mix month by month | 20+ nights with stages |
+| **Every workout** | Every workout as a star: day of the year × time of day, sized by duration or energy, coloured by kind | 10+ workouts |
+| **The fitness line** | One 0–100 fitness score over time (see below), with your moments marked and a braid of the measures behind it. Settings: smoothing window, the weight of each measure | 2+ fitness measures, 60+ scored days |
+| **The shape of my day** | A 24-hour radial clock of typical heart rate at each time of day, one loop per chapter/year | Intraday heart rate (Apple Watch) |
+| **A thousand nights** | Every night as one line from falling asleep to waking, a column per year. Colour by length, sleep stages, weekday or place | 30+ nights |
+| **Light paintings** | Every GPS route traced as a glowing line on black (hikes if you have 12+, otherwise all activities) | 4+ GPS activities |
+| **The week, hour by hour** | A radial clock of the whole week: steps (or heart rate) for every hour, Monday to Sunday, with the busiest hour, weekday vs weekend | Hourly steps or heart rate on 28+ days |
+| **Tree rings** | A ring per year, a sliver per day, coloured by any measure you pick | 60+ days of any measure |
+| **The resting heartbeat** | Resting heart rate as a seismograph, one row per year | 60+ days of resting HR |
+| **Every day, one square** | Calendar of every day shaded by steps; GPS-activity days outlined | 60+ days of steps |
+| **Closing the rings** | Every day's move/exercise/stand rings as tiny glyphs, and how often each closed per month | Apple Watch rings on 30+ days |
+| **Personal bests** | Records and streaks: biggest day, longest streak, calmest heart, longest night, most workouts in a week, highest point, biggest climb and more | 4+ records |
+| **What moves together** | A matrix of which measures rise and fall together, plus a close look at any pair (raw, or vs your own normal; with a lag of 0–2 days) | 3+ measures with 30+ days |
+| **Chapters / years side by side** | Medians of steps, resting HR, HRV, sleep, walking speed, VO2 max, flights and distance across periods you choose (default: your last three years) | Two periods with data |
+| **Year wrapped** | One page per year: steps, biggest day, climbing, highest point, countries, distance, calmest month, typical night, and the year as a bar strip | A year with 120+ days of steps |
 
-A poster whose data is missing is skipped, and the app tells you why.
+Posters appear in this order. A poster whose data is missing is skipped, and the app tells you why.
 
 ## Install
 
@@ -37,7 +63,7 @@ Python 3.10+.
 git clone https://github.com/himanjal/health-posters.git
 cd health-posters
 python3 -m venv .venv && source .venv/bin/activate   # macOS/Linux; on Windows: .venv\Scripts\activate
-python -m pip install -e ".[all]"     # web app + PDF/PNG + Garmin GPS + offline geocoding
+python -m pip install -e ".[all]"     # web app + PDF/PNG + Garmin GPS
 python -m playwright install chromium # one-time browser download for PDF/PNG
 ```
 
@@ -49,7 +75,6 @@ The minimal install (`python -m pip install -e .`) previews posters as HTML. The
 |---|---|
 | `render` | PDF and PNG output (Playwright + Chromium) |
 | `garmin` | GPS tracks from Garmin `.fit` files (`fitparse`) |
-| `geo` | Countries from Garmin activity coordinates (`reverse_geocoder`, offline) |
 
 For the nicest type, install the free **DM Sans** font; otherwise a system sans-serif is used.
 
@@ -64,12 +89,53 @@ healthposters serve              # opens http://127.0.0.1:8765
 1. Export your data:
    - **Apple:** iPhone → Health → your picture → *Export All Health Data*. AirDrop or save the `export.zip`.
    - **Garmin:** account.garmin.com → *Data Management* → *Export Your Data*. Garmin emails a zip link.
-2. Choose the file, or paste its path (faster for multi-GB Apple exports).
-3. Optional: your name, units, a **home country** to fill days with no recorded location, **trips** to add by hand
+2. Drop the export onto the page: the zip, the unzipped folder, or several files at once (or click to choose).
+3. Your name for the posters and your **home country** (fills days with no recorded location). Optional: units, **trips** to add by hand
    (`2018-12-27, 2019-01-14, IN`), **chapters** to compare (`Old job, 2021-01-01, 2024-02-29`), and **moments** to label on timelines (`2024-01-15, Left my job`).
 4. Preview, change options and redraw (no re-reading), then download single posters or everything as a zip.
 
 Exports and posters are kept in `~/.healthposters/jobs` (change with `HEALTHPOSTERS_HOME`) until you delete them on the page.
+
+### Explore dashboard
+
+Each export gets a dashboard (**Open the dashboard →** on the results page, or `/jobs/<id>/explore`):
+
+- **Views** on the left, grouped (Fitness, Movement, Sleep, Heart, Workouts, Places, Overview, Explore).
+- **Filters** on the right apply to every view: a date range (with quick chips per year and a brush over the
+  whole history), weekdays / weekends, and countries. The fitness score keeps your whole history as its
+  baseline, so a filtered score still means the same thing.
+- **Settings** for the current view (metric, colouring, smoothing, weights, the pair to compare, …) are
+  generated from each poster's parameters.
+- **Hover** anything for exact values. **Click** to dive deeper: a year or country filters to it, a tally
+  or matrix cell changes the view's settings, a day opens the **day drawer** (that night's hypnogram,
+  hour-by-hour steps, heart rate through the day, workouts, routes and every measure).
+  Esc closes, ←/→ step through days.
+- **Export** the current view, with your filters and settings, as PDF, PNG or HTML.
+- The whole state lives in the URL, so **Copy link** gives you a bookmark of exactly this view.
+
+### Sample data
+
+```bash
+healthposters demo sample-export.zip    # a fictional four-year Apple Health export
+healthposters serve                         # then upload it, or click "Try it with sample data"
+```
+
+### Share it with friends (no Python needed)
+
+The app can be packaged as a normal double-click app for Mac (Apple Silicon) and Windows, built by GitHub:
+
+1. Push a version tag, for example `git tag v0.2.0 && git push origin v0.2.0`. The **Build the app** workflow
+   tests, builds `HealthPosters-Mac.zip` and `HealthPosters-Windows.zip`, and publishes them on the repository's
+   Releases page with install steps (`packaging/RELEASE_NOTES.md`). You can also run it by hand from the Actions tab.
+2. Send your friend the release link. They unzip, double-click **Health Posters**, and their browser opens on the
+   drop page. The app isn't signed by Apple or Microsoft, so the first launch shows a one-time warning; the release
+   notes explain how to get past it.
+3. When you publish a newer tag, the app tells them a new version is available and links to it.
+
+The app is the same web app in a small window (`healthposters app` runs it that way from source). PDF and PNG use
+the Chrome or Edge already on the computer. It makes one network request of its own, to GitHub's releases API to
+look for updates (set `HEALTHPOSTERS_NO_UPDATE_CHECK=1` to turn that off); health data never leaves the computer.
+To build locally: `pip install pyinstaller pillow && python packaging/make_icon.py && pyinstaller packaging/healthposters.spec`.
 
 ### Command line
 
@@ -111,7 +177,10 @@ write(pages, "posters", formats=("pdf", "png"), dpi=300)
   |---|---|---|
   | Time zone saved with each night of sleep | ✓ | – |
   | Time zone saved with each workout, or any other record that carries one | ✓ | – |
-  | GPS: start of each workout route or .fit track (offline, needs the `geo` extra) | ✓ | ✓ |
+  | GPS: start of each workout route or .fit track (offline, from bundled country borders) | ✓ | ✓ |
+  | Apple Watch stand hours: they start on the *local* hour, so half- and quarter-hour time zones (India +5:30, Nepal +5:45, …) show exactly, and a day at :30 can't have been in the USA | ✓ | – |
+  | Daylight (watchOS 10+): the watch logs time in daylight with its moment in UTC, and the sun is up only in some places at a given moment. Rules out a country where the sun was down everywhere at that time | ✓ | – |
+  | Your daily rhythm: when you move, in UTC. Picks between the country before and after a gap when their clocks differ by 2+ hours, and finds runs of 3+ days clearly lived on another country's clock (a trip hidden in a long stretch at home) | ✓ | – |
   | Start coordinates of each activity | – | ✓ |
   | Watch clock (local vs GMT time on daily summaries, sleep and activities): fills a gap between two countries when the day's UTC offset matches only one of them | – | ✓ |
   | Gap between two days in the same country: that country | ✓ | ✓ |
@@ -119,10 +188,36 @@ write(pages, "posters", formats=("pdf", "png"), dpi=300)
 
   You can also add **Google Maps Timeline** (results page → “Fill gaps from Google Maps Timeline”, or `--timeline` on the command line). It reads the phone export (`Timeline.json`) and Google Takeout (`Semantic Location History`, `Records.json`), and fills only days the health export can’t place.
 
-  Not usable: weather on workouts (temperature and humidity, no place), ECG files and record timestamps (Apple writes every time in the time zone of the phone that made the export), and heart-rate rhythm (tested: guessing the time zone from the night-time low was right only a third of the time, so it isn't used). Countries that share a time zone with a neighbour (Kosovo uses Serbia's) show as the neighbour; fix those with a trip. The web page lists how many days each source placed and the share of days known per year.
-- **Home country** fills days with no location that are probably at home: before your first or after your last recorded place, gaps of three weeks or more, and gaps next to a home day. A short gap between two foreign places (often a trek with the watch charging overnight) stays unknown; add it as a trip if you know it.
+  **How the clock clues work.** Apple writes every timestamp in the time zone of the phone that made the export,
+  so clock times can't show where you were, but the moment in UTC is right. Three things in your data follow the
+  local clock or the sun: stand hours, daylight and the rhythm of your day. Before any of them is used, it is tested on
+  your days whose place is known (rhythm: learn from half, check the other half, at a confidence that is right 98% of
+  the time; daylight: used only if it was logged where the sun was down on at most 1% of those days). They then
+  (1) choose between the countries on either side of a gap, stopping at days that fit neither (a third country you
+  didn't record), and (2) stop a gap being filled with the country around it, or with your home country, when the
+  day's own clues rule that country out. Each load reports how they did (*“Clock check on 1,332 days with a known
+  place: …”*). For gaps they can't fill, the list of stretches without a location shows what the clues allow
+  (“UTC+5:45 · not USA, like Nepal”; countries are listed if, on each day, one place in them had the sun up for all of that day's daylight, nearest first), and long stretches are split where the stand-hour minute changes, so a trip
+  hidden inside a long gap shows as its own row.
+
+  Time zones are read in any form Apple writes them: current and old names (`Asia/Calcutta`, `Asia/Katmandu`), and
+  fixed offsets (`GMT+0530`), which give the day's exact UTC offset even though they name no country.
+
+  Not usable: weather on workouts (temperature and humidity, no place), ECG files and record timestamps (Apple writes every time in the time zone of the phone that made the export), and guessing a country from rhythm alone (a time zone spans many countries, and the night-time heart-rate low was right only a third of the time). Countries that share a time zone with a neighbour (Kosovo uses Serbia's) show as the neighbour; fix those with a trip. The web page lists how many days each source placed and the share of days known per year.
+- **Home country** fills days with no location that are probably at home: before your first or after your last recorded place, gaps of three weeks or more, and gaps next to a home day, except days whose own clues (stand hours, daylight) rule home out. A short gap between two foreign places (often a trek with the watch charging overnight) stays unknown; add it as a trip if you know it.
 - **Sleep:** asleep time per night as detected by the watch; nights with under 2 hours are dropped (the watch was probably charging).
 - **Climbing and highest point:** from GPS altitude of recorded activities, smoothed; GPS altitude can be off by a few hundred feet.
+- **Fitness score.** Each measure (VO2 max 25%, resting heart rate 20%, HRV 15%, steps 15%, exercise minutes 10%,
+  sleep 10%, walking speed 5%) is smoothed over a trailing window (28 days by default), then scored 0–100 as its
+  percentile within *your own* history, flipped where lower is better (resting heart rate). The score is the weighted
+  mean of the measures present that day, and a day needs at least 40% of the total weight to be scored. It is a
+  personal, relative number: 70 means "fitter than 70% of my own days", not a medical or population benchmark.
+  Weights and the window can be changed in the dashboard.
+- **What moves together:** Spearman rank correlation day by day (or of each day vs. the median of your previous 28
+  days, to remove slow trends), optionally with a lag. Pairs that are the same thing measured twice (steps and
+  distance, bedtime and sleep length, …) are never featured. Correlation, not cause.
+- **Sleep stages:** Apple Watch (watchOS 9+) deep, core, REM and awake; Garmin's light sleep is shown as core.
+- **Times of day** (week clock, workouts) use the local time of the place you were in that day.
 - **Chapters:** medians, so one unusual week doesn't swing a bar. Posters describe differences; none of them claims a cause.
 
 ## Data sources: status
@@ -135,7 +230,7 @@ write(pages, "posters", formats=("pdf", "png"), dpi=300)
 Posters are plugins. Create a module in `healthposters/posters/`, import it in `posters/__init__.py`, and register a class:
 
 ```python
-from .base import Poster, Options, page, svg, register
+from .base import Poster, Options, page, svg, register, tip
 
 @register
 class MyPoster(Poster):
@@ -143,20 +238,45 @@ class MyPoster(Poster):
     title = "My poster"
     description = "One line for the app."
 
+    group = "Heart"                      # where it sits in the dashboard
+
     @classmethod
     def available(cls, data):
         return data.has("hrv", 60), "Needs 60 days of HRV."
 
     @classmethod
+    def params(cls, data):               # optional: settings shown in the dashboard
+        return [{"key": "window", "label": "Smoothing", "type": "select",
+                 "options": [["7", "1 week"], ["28", "4 weeks"]], "default": "28"}]
+
+    @classmethod
     def render(cls, data, opts: Options):
-        body = svg(736, 600, "...", "Description for screen readers")
-        return [("my-poster", page("KICKER", "Title", "Subtitle", body, "How it's calculated."))]
+        window = int(cls.p(data, opts, "window"))   # validated value, or the default
+        mark = f'<circle r="4" {tip("12 May 2024 | HRV 54 ms", day="2024-05-12")}/>'
+        body = svg(736, 600, mark, "Description for screen readers")
+        return [("my-poster", page(opts.kicker("KICKER"), "Title", "Subtitle", body, "How it's calculated."))]
 ```
 
-Posters read only the canonical `HealthData` model (`healthposters/model.py`): a `daily`
-table (steps, distance, flights, active energy, resting HR, HRV, VO2 max, walking speed,
-weight), `nights` (onset, wake, hours asleep, time zone), `places` (country per day),
-`hr_profile` (heart rate by half-hour) and GPS `tracks`. A new data source means writing one loader that fills that model.
+Interactivity is plain data attributes, so posters stay printable: `tip(...)` writes them. A tooltip (lines split on
+`|`), `data-day` opens the day drawer, `data-filter="country=IT"` / `"year=2024"` / `"month=2024-05"` sets a filter, and `data-param="x=steps"`
+changes a setting. Large invisible hover targets should only be drawn when `opts.interactive` is true (it is false
+for PDF/PNG).
+
+Posters read only the canonical `HealthData` model (`healthposters/model.py`):
+
+| Table | Contents |
+|---|---|
+| `daily` | One row per day: every measure in `METRICS` (steps, distance, flights, energy, exercise and stand minutes, daylight, resting/walking HR, HRV, VO2 max, walking speed, HR recovery, respiratory rate, SpO2, wrist temperature, headphone level, weight) |
+| `nights` | Onset, wake, hours asleep, deep/core/REM/awake hours, time zone |
+| `sleep_segments` | Every stage segment of every night |
+| `steps_hourly` | Steps per UTC hour (shift to local time with `data.local_bins`) |
+| `workouts` | Start, kind, duration, energy, distance, average/max HR |
+| `rings` | Daily move/exercise/stand values and goals |
+| `places`, `tracks`, `hr_profile`, `profile` | Country per day, GPS routes, heart rate by half-hour, date of birth/sex |
+
+`data.daily_plus()` adds night measures (sleep, bedtime, wake time, deep, REM) aligned to the wake day,
+`data.filter(...)` returns a filtered copy, and `healthposters/metrics.py` holds the fitness score, records and
+correlations. A new data source means writing one loader that fills that model.
 
 ## Tests
 
@@ -165,8 +285,9 @@ python -m pip install -e ".[dev,render]"
 pytest
 ```
 
-The tests build small synthetic Apple and Garmin exports, load them, draw every poster,
-render a PDF and PNG, and drive the web app from upload to download.
+The tests build small synthetic Apple and Garmin exports, load them, draw every poster with every setting,
+check the fitness score against the sample data's story (it dips during the injury and peaks at the race),
+render a PDF and PNG, and drive the web app and the dashboard API from upload to export.
 
 ## Privacy
 

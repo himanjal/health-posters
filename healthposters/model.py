@@ -11,19 +11,62 @@ from datetime import datetime
 
 import numpy as np
 import pandas as pd
+from .geo import tzinfo_for
 
-# Columns a loader may fill in ``HealthData.daily`` (indexed by local date).
-DAILY_COLUMNS = {
-    "steps": "Steps",
-    "distance_km": "Walking + running distance (km)",
-    "flights": "Flights climbed",
-    "active_kcal": "Active energy (kcal)",
-    "rhr": "Resting heart rate (bpm)",
-    "hrv": "Heart rate variability (ms)",
-    "vo2": "VO2 max (mL/kg/min)",
-    "walk_speed_kmh": "Walking speed (km/h)",
-    "weight_kg": "Body weight (kg)",
+# Every daily measure the app knows: column -> (label, unit, format, direction, how a day is totalled).
+# direction: +1 higher is generally better, -1 lower is generally better, 0 neither.
+# Loaders fill whichever columns their export has; ``sleep_*`` columns are derived from ``nights``.
+METRICS = {
+    "steps": ("Steps", "", "{:,.0f}", 1, "sum"),
+    "distance_km": ("Walking + running distance", "km", "{:.1f}", 1, "sum"),
+    "flights": ("Flights climbed", "", "{:.0f}", 1, "sum"),
+    "active_kcal": ("Active energy", "kcal", "{:,.0f}", 1, "sum"),
+    "exercise_min": ("Exercise minutes", "min", "{:.0f}", 1, "sum"),
+    "stand_min": ("Stand minutes", "min", "{:.0f}", 1, "sum"),
+    "daylight_min": ("Time in daylight", "min", "{:.0f}", 1, "sum"),
+    "rhr": ("Resting heart rate", "bpm", "{:.0f}", -1, "mean"),
+    "walking_hr": ("Walking heart rate", "bpm", "{:.0f}", -1, "mean"),
+    "hrv": ("Heart rate variability", "ms", "{:.0f}", 1, "mean"),
+    "vo2": ("VO2 max", "mL/kg/min", "{:.1f}", 1, "mean"),
+    "hr_recovery": ("Heart rate recovery", "bpm", "{:.0f}", 1, "mean"),
+    "walk_speed_kmh": ("Walking speed", "km/h", "{:.2f}", 1, "mean"),
+    "resp_rate": ("Respiratory rate", "breaths/min", "{:.1f}", 0, "mean"),
+    "spo2": ("Blood oxygen", "%", "{:.1f}", 1, "mean"),
+    "wrist_temp": ("Sleeping wrist temperature", "°C", "{:.2f}", 0, "mean"),
+    "audio_db": ("Environmental noise", "dB", "{:.0f}", -1, "mean"),
+    "weight_kg": ("Body weight", "kg", "{:.1f}", 0, "mean"),
+    "sleep_h": ("Sleep (night before)", "h", "{:.1f}", 0, "night"),
+    "bedtime_h": ("Bedtime (night before)", "", "clock", 0, "night"),
+    "waketime_h": ("Wake time", "", "clock", 0, "night"),
+    "deep_h": ("Deep sleep (night before)", "h", "{:.2f}", 0, "night"),
+    "rem_h": ("REM sleep (night before)", "h", "{:.2f}", 0, "night"),
 }
+DAILY_COLUMNS = {k: v[0] for k, v in METRICS.items() if v[4] != "night"}
+
+# Workout categories, used for colour and grouping. Apple and Garmin type names map onto these.
+WORKOUT_KINDS = ["walking", "running", "hiking", "cycling", "swimming", "strength", "cardio", "mind & body", "sports", "outdoor", "other"]
+
+_KIND_WORDS = [
+    ("hiking", ("hik", "mountaineer", "snowshoe", "climbing")),
+    ("running", ("run", "track")),
+    ("walking", ("walk",)),
+    ("cycling", ("cycl", "bik", "spinning")),
+    ("swimming", ("swim", "water fitness", "diving")),
+    ("strength", ("strength", "core training", "weight", "functional")),
+    ("cardio", ("hiit", "high intensity", "cardio", "elliptical", "stair", "rowing", "row", "jump", "kickbox", "boxing", "step training", "fitness gaming", "dance")),
+    ("mind & body", ("yoga", "pilates", "mind and body", "flexibility", "cooldown", "tai chi", "barre", "breath", "meditation", "stretch")),
+    ("outdoor", ("ski", "snowboard", "paddl", "surf", "sail", "skating", "kayak", "fishing", "hunting", "equestrian", "golf", "climb")),
+    ("sports", ("ball", "tennis", "soccer", "rugby", "cricket", "hockey", "squash", "badminton", "volley", "lacrosse", "football", "racquet", "pickle", "martial", "fencing", "wrestling", "gymnastics", "bowling", "archery", "curling", "disc")),
+]
+
+
+def workout_kind(name: str) -> str:
+    """Map a workout type name (Apple or Garmin, any spelling) to one of WORKOUT_KINDS."""
+    low = str(name).lower().replace("_", " ")
+    for kind, words in _KIND_WORDS:
+        if any(w in low for w in words):
+            return kind
+    return "other"
 
 
 @dataclass
@@ -68,6 +111,32 @@ class HealthData:
     utc_offset: pd.Series = field(default_factory=lambda: pd.Series(dtype=float))
     notes: list[str] = field(default_factory=list)  # caveats discovered while loading
     person: str = ""
+    # One row per workout: start, end (local), date, type (e.g. "Traditional Strength Training"),
+    # kind (one of WORKOUT_KINDS), duration_min, distance_km, kcal, avg_hr, max_hr, tz.
+    workouts: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # Steps per UTC date (index) and hour of the UTC day (columns 0-23); localised with ``local_bins``.
+    steps_hourly: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # Sleep-stage segments: night, t0, t1 (local), stage in {"deep","core","rem","awake","asleep","inbed"}.
+    sleep_segments: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # Apple activity rings per date: move_kcal, move_goal, exercise_min, exercise_goal, stand_h, stand_goal.
+    rings: pd.DataFrame = field(default_factory=pd.DataFrame)
+    profile: dict = field(default_factory=dict)   # dob (ISO date), sex, as the export states them
+    # Minutes asleep per UTC date (index) and hour (columns 0-23), from every sleep record, with or without a time zone.
+    sleep_hourly: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # Apple Watch stand hours per UTC date: the usual minute past the UTC hour they start on (minute), how many (n), agreement (share).
+    stand_minute: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # Time-in-daylight records: t0, t1 in UTC minutes since 1970 (see sun.py).
+    daylight: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # Each day's clock as read from your rhythm (see clock.py): best UTC offset and how clearly.
+    clock: pd.DataFrame = field(default_factory=pd.DataFrame)
+    clock_report: dict = field(default_factory=dict)       # how each location signal did on your known days
+    # Days with no recorded place that can't have been in the country around them: date -> "US,IN".
+    # Such days aren't filled from their neighbours (or with home, if home is ruled out).
+    not_here: pd.Series = field(default_factory=lambda: pd.Series(dtype=object))
+    scope: str = ""                                # human description of an active filter, e.g. "2024 · Italy"
+
+    def __getstate__(self):
+        return {k: v for k, v in self.__dict__.items() if not k.startswith("_")}
 
     def __setstate__(self, state):
         """Load data saved by an older version: fill any fields it didn't have."""
@@ -78,7 +147,109 @@ class HealthData:
 
     # ---------- convenience ----------
     def has(self, col: str, min_days: int = 30) -> bool:
+        if METRICS.get(col, ("",) * 5)[4] == "night":
+            return col in self.daily_plus() and self.daily_plus()[col].notna().sum() >= min_days
         return col in self.daily and self.daily[col].notna().sum() >= min_days
+
+    def daily_plus(self) -> pd.DataFrame:
+        """``daily`` plus sleep of the night before each day (sleep_h, bedtime_h,
+        waketime_h, deep_h, rem_h), so every measure lines up on the same date."""
+        cache = self.__dict__.get("_daily_plus")
+        if cache is not None and cache[0] is self.daily and cache[1] is self.nights:
+            return cache[2]
+        D = self.daily.copy()
+        if not self.nights.empty and "asleep_h" in self.nights:
+            N = self.nights
+            nxt = N.index + pd.Timedelta(days=1)   # a night belongs to the day you wake up
+            cols = {"sleep_h": "asleep_h", "bedtime_h": "onset_h", "waketime_h": "wake_h", "deep_h": "deep_h", "rem_h": "rem_h"}
+            for out, src in cols.items():
+                if src in N:
+                    s = pd.Series(N[src].to_numpy(dtype=float), index=nxt)
+                    if out == "waketime_h":
+                        s = s - 24
+                    s = s[~s.index.duplicated()]
+                    D = D.reindex(D.index.union(s.index)) if len(D) else pd.DataFrame(index=s.index)
+                    D[out] = s.reindex(D.index)
+        self.__dict__["_daily_plus"] = (self.daily, self.nights, D)
+        return D
+
+    def available_metrics(self, min_days: int = 30) -> list[str]:
+        D = self.daily_plus()
+        return [k for k in METRICS if k in D and D[k].notna().sum() >= min_days]
+
+    def local_bins(self, prof: pd.DataFrame, per_day: int) -> pd.DataFrame:
+        """Shift a per-UTC-day profile (columns 0..per_day-1) to local time, using the
+        time zone of each day's place where known, else the offset the device recorded."""
+        if prof.empty:
+            return prof
+        tz = self.country_by_day(prof.index, col="tz") if "tz" in self.places else pd.Series(index=prof.index, dtype=object)
+        rows = {}
+        from zoneinfo import ZoneInfo
+        for d, row in prof.iterrows():
+            off = None
+            z = tz.get(d)
+            if isinstance(z, str):
+                try:
+                    off = tzinfo_for(z).utcoffset((d + pd.Timedelta(hours=12)).to_pydatetime()).total_seconds() / 3600
+                except Exception:
+                    off = None
+            if off is None:
+                off = float(self.hr_offset.get(d, 0.0)) if len(self.hr_offset) else 0.0
+            rows[d] = np.roll(row.reindex(range(per_day)).to_numpy(dtype=float), int(round(off * per_day / 24)))
+        return pd.DataFrame.from_dict(rows, orient="index", columns=range(per_day))
+
+    def filter(self, start=None, end=None, countries=None, days: str = "all") -> "HealthData":
+        """Copy restricted to a date range, a set of countries (ISO2; "??" for days with
+        no location) and/or weekdays or weekends. Places are resolved first (gaps filled),
+        so a filtered copy keeps the same country for every day it keeps."""
+        import copy
+        out = copy.copy(self)
+        for k in [k for k in out.__dict__ if k.startswith("_")]:
+            out.__dict__.pop(k)          # derived caches belong to the unfiltered data
+        out.__dict__["_full"] = self.__dict__.get("_full") or self   # baselines (fitness score) use all your history
+        dates = self.daily.index
+        if not self.nights.empty:
+            dates = dates.union(self.nights.index)
+        if not self.workouts.empty:
+            dates = dates.union(pd.DatetimeIndex(self.workouts["date"].unique()))
+        if not len(dates):
+            return out
+        cmap = self.country_by_day(dates)
+        tmap = self.country_by_day(dates, col="tz") if "tz" in self.places else pd.Series(index=dates, dtype=object)
+        keep = pd.Series(True, index=dates)
+        start = pd.Timestamp(start) if start else None
+        end = pd.Timestamp(end) if end else None
+        if start is not None:
+            keep &= dates >= start
+        if end is not None:
+            keep &= dates <= end
+        if days == "weekdays":
+            keep &= dates.weekday < 5
+        elif days == "weekends":
+            keep &= dates.weekday >= 5
+        if countries:
+            want = {c.upper() for c in countries}
+            keep &= cmap.fillna("??").isin(want).to_numpy()
+        ok = set(keep[keep].index)
+        sel = lambda idx: pd.Index(idx).isin(ok)
+        out.daily = self.daily[sel(self.daily.index)]
+        if not self.nights.empty:
+            out.nights = self.nights[sel(self.nights.index)]
+        if not self.sleep_segments.empty:
+            out.sleep_segments = self.sleep_segments[sel(self.sleep_segments["night"])]
+        if not self.workouts.empty:
+            out.workouts = self.workouts[sel(self.workouts["date"])]
+        for name in ("hr_profile", "steps_hourly", "rings"):
+            df = getattr(self, name)
+            if not df.empty:
+                setattr(out, name, df[sel(df.index)])
+        out.tracks = [t for t in self.tracks if t.date in ok]
+        kept = sorted(ok)
+        how = self.places["how"].reindex(kept) if "how" in self.places else pd.Series(index=kept, dtype=object)
+        pl = pd.DataFrame({"country": cmap.reindex(kept), "tz": tmap.reindex(kept), "how": how.fillna("between two days in the same place")},
+                          index=pd.DatetimeIndex(kept))
+        out.places = pl[pl["country"].notna()]
+        return out
 
     @property
     def first_day(self) -> pd.Timestamp | None:
@@ -99,6 +270,14 @@ class HealthData:
         c = self.places[col].reindex(idx)
         f, b = c.ffill(), c.bfill()
         filled = c.where(c.notna(), f.where(f == b))
+        if len(self.not_here):
+            # a filled-in country that the day's own evidence rules out stays unknown
+            cc = self.places["country"].reindex(idx)
+            cf = cc.where(cc.notna(), cc.ffill().where(cc.ffill() == cc.bfill()))
+            nh = self.not_here.reindex(idx)
+            bad = cc.isna() & nh.notna() & np.array([isinstance(n, str) and isinstance(v, str) and v in n.split(",")
+                                                     for n, v in zip(nh, cf)], dtype=bool)
+            filled = filled.where(~bad)
         return filled.reindex(dates)
 
     def fill_by_offset(self) -> int:
@@ -117,7 +296,7 @@ class HealthData:
             out = set()
             for tz in zones.get(cc, []):
                 try:
-                    out.add(ZoneInfo(tz).utcoffset((day + pd.Timedelta(hours=12)).to_pydatetime()).total_seconds() / 3600)
+                    out.add(tzinfo_for(tz).utcoffset((day + pd.Timedelta(hours=12)).to_pydatetime()).total_seconds() / 3600)
                 except Exception:
                     pass
             return out
@@ -179,6 +358,8 @@ class HealthData:
                 if (first is None or b < first or a > last or (b - a).days + 1 >= 21
                         or prev_c == home or next_c == home):
                     for d in idx:
+                        if home in str(self.not_here.get(d, "")).split(","):
+                            continue        # the day's own evidence says it wasn't home
                         pl.loc[d, ["country", "tz", "how"]] = [home, None, "home (set by you)"]
             pl = pl.sort_index()
         out.places = pl
@@ -196,7 +377,10 @@ class HealthData:
         weak = c.isna() | how.isna() | how.astype(str).str.startswith("home")
         run = (weak != weak.shift()).cumsum()
         out = []
+        runs = []
         for _, idx in c[weak].groupby(run[weak]).groups.items():
+            runs += self._split_by_stand(pd.DatetimeIndex(idx))
+        for idx in runs:
             if len(idx) < min_days:
                 continue
             a, b = idx.min(), idx.max()
@@ -207,13 +391,42 @@ class HealthData:
             steps = self.daily["steps"].reindex(idx).sum() if "steps" in self.daily else float("nan")
             hw = how.reindex(idx).astype(str)
             basis = ("unknown" if c[idx].isna().all() else "home" if hw.str.startswith("home").any() else "between")
-            if basis == "between" and len(idx) < min_between:
+            h = None
+            if not self.clock.empty:
+                from .clock import hint
+                h = hint(self, a, b, prev.iat[-1] if len(prev) else None, nxt.iat[0] if len(nxt) else None)
+            if basis == "between" and len(idx) < min_between and not (h and h["away"]):
                 continue  # a few untracked nights at the same place are normal
+            if basis == "between" and h and h.get("confirms") and not h["away"]:
+                continue  # the day's own clues point at the country it's counted as
             out.append({"start": str(a.date()), "end": str(b.date()), "days": len(idx), "basis": basis,
                         "filled_as": None if c[idx].isna().all() else c[idx].dropna().iat[0],
                         "before": prev.iat[-1] if len(prev) else None, "after": nxt.iat[0] if len(nxt) else None,
-                        "steps": float(steps)})
+                        "steps": float(steps), "clock": h})
         return out
+
+    def _split_by_stand(self, idx: pd.DatetimeIndex, min_len: int = 2) -> list[pd.DatetimeIndex]:
+        """Split a stretch where the clues change: the watch's stand hours start at a different
+        minute past the UTC hour (:00 at home, :30 in India), or the countries ruled out change.
+        Each part was lived on a different clock."""
+        if len(idx) < 2 * min_len:
+            return [idx]
+        st = self.stand_minute
+        m = (st[(st["n"] >= 6) & (st["share"] >= 0.8)]["minute"].reindex(idx).ffill().bfill()
+             if not st.empty else pd.Series(np.nan, index=idx))
+        nh = self.not_here.reindex(idx).fillna("") if len(self.not_here) else pd.Series("", index=idx)
+        key = m.astype(str) + "|" + nh.astype(str)
+        if key.nunique() < 2:
+            return [idx]
+        seg = (key != key.shift()).cumsum()
+        parts = [pd.DatetimeIndex(g) for _, g in key.groupby(seg).groups.items()]
+        merged = []
+        for p in parts:                  # a day or two of different clues is travel, not a stay
+            if merged and len(p) < min_len:
+                merged[-1] = merged[-1].append(p)
+            else:
+                merged.append(p)
+        return merged
 
     def summary(self) -> dict:
         d = self.daily
@@ -227,5 +440,7 @@ class HealthData:
             "place_days": int(len(self.places)),
             "countries": int(self.places["country"].nunique()) if not self.places.empty else 0,
             "tracks": len(self.tracks),
+            "workouts": int(len(self.workouts)),
+            "metrics": self.available_metrics(14),
             "notes": self.notes,
         }

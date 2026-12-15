@@ -19,7 +19,8 @@ import numpy as np
 import pandas as pd
 
 from ..geo import tz_country
-from ..model import HealthData, Track
+from ..model import HealthData, Track, workout_kind
+from ..geo import tzinfo_for
 
 # Apple type -> (daily column, aggregation)
 SUM_TYPES = {
@@ -27,6 +28,9 @@ SUM_TYPES = {
     "HKQuantityTypeIdentifierDistanceWalkingRunning": "distance_km",
     "HKQuantityTypeIdentifierFlightsClimbed": "flights",
     "HKQuantityTypeIdentifierActiveEnergyBurned": "active_kcal",
+    "HKQuantityTypeIdentifierAppleExerciseTime": "exercise_min",
+    "HKQuantityTypeIdentifierAppleStandTime": "stand_min",
+    "HKQuantityTypeIdentifierTimeInDaylight": "daylight_min",
 }
 MEAN_TYPES = {
     "HKQuantityTypeIdentifierRestingHeartRate": "rhr",
@@ -34,6 +38,12 @@ MEAN_TYPES = {
     "HKQuantityTypeIdentifierVO2Max": "vo2",
     "HKQuantityTypeIdentifierWalkingSpeed": "walk_speed_kmh",
     "HKQuantityTypeIdentifierBodyMass": "weight_kg",
+    "HKQuantityTypeIdentifierWalkingHeartRateAverage": "walking_hr",
+    "HKQuantityTypeIdentifierHeartRateRecoveryOneMinute": "hr_recovery",
+    "HKQuantityTypeIdentifierRespiratoryRate": "resp_rate",
+    "HKQuantityTypeIdentifierOxygenSaturation": "spo2",
+    "HKQuantityTypeIdentifierAppleSleepingWristTemperature": "wrist_temp",
+    "HKQuantityTypeIdentifierEnvironmentalAudioExposure": "audio_db",
 }
 SLEEP = "HKCategoryTypeIdentifierSleepAnalysis"
 HEART = "HKQuantityTypeIdentifierHeartRate"
@@ -41,7 +51,13 @@ UNIT_FIX = {  # convert to canonical units
     ("distance_km", "mi"): 1.609344, ("distance_km", "m"): 0.001,
     ("walk_speed_kmh", "mi/hr"): 1.609344, ("walk_speed_kmh", "m/s"): 3.6,
     ("weight_kg", "lb"): 0.45359237, ("active_kcal", "kJ"): 1 / 4.184,
+    ("exercise_min", "hr"): 60, ("exercise_min", "s"): 1 / 60, ("stand_min", "hr"): 60, ("stand_min", "s"): 1 / 60,
+    ("daylight_min", "hr"): 60, ("daylight_min", "s"): 1 / 60,
 }
+STEPS = "HKQuantityTypeIdentifierStepCount"
+STAND = "HKCategoryTypeIdentifierAppleStandHour"
+STAGE = {"AsleepCore": "core", "AsleepDeep": "deep", "AsleepREM": "rem", "Awake": "awake", "InBed": "inbed"}
+ASLEEP = {"core", "deep", "rem", "asleep"}
 KIND = {"Hiking": "hiking", "Walking": "walking", "Running": "running", "Cycling": "cycling"}
 TS = "%Y-%m-%d %H:%M:%S %z"
 
@@ -78,6 +94,42 @@ def _day(s: str) -> str:
     return s[:10]
 
 
+_ORD: dict[str, int] = {}
+
+
+def _utc(s: str) -> tuple[int, int, float]:
+    """'2024-01-01 23:10:00 -0500' -> (UTC day ordinal, minute of the UTC day, offset hours)."""
+    o = (1 if s[20] == "+" else -1) * (int(s[21:23]) * 60 + int(s[23:25]))
+    mins = int(s[11:13]) * 60 + int(s[14:16]) - o
+    day = s[:10]
+    od = _ORD.get(day)
+    if od is None:
+        od = _ORD[day] = datetime.strptime(day, "%Y-%m-%d").toordinal()
+    return od + mins // 1440, mins % 1440, o / 60
+
+
+def _local(s: str | None, tz: str | None):
+    """Parse an Apple timestamp and express it in ``tz`` (naive local time)."""
+    if not s:
+        return None
+    try:
+        t = datetime.strptime(s, TS)
+    except ValueError:
+        return None
+    z = tzinfo_for(tz)
+    if z is not None:
+        t = t.astimezone(z)
+    return t.replace(tzinfo=None)
+
+
+def _num(v, unit=None):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return np.nan
+    return x
+
+
 def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     src = _Source(path)
     sums = defaultdict(lambda: defaultdict(float))     # (col) -> {(date, source): value}
@@ -86,8 +138,11 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     workouts = []                                      # dicts
     hr_sum = defaultdict(float); hr_n = defaultdict(int)  # (utc ordinal, half-hour) -> sum, count
     hr_off = defaultdict(lambda: defaultdict(int))       # utc ordinal -> {offset hours: count}
-    ordc = {}
+    step_h = defaultdict(float)                          # (utc ordinal, hour, source) -> steps
+    rings, profile = [], {}
     other_tz = defaultdict(lambda: defaultdict(int))     # date -> {tz: count} from non-sleep records
+    stand_min = defaultdict(lambda: defaultdict(int))    # utc ordinal -> {minute past the UTC hour: count}
+    daylight = []                                        # (UTC minute start, end) of time-in-daylight records
     total = src.zip.getinfo(src.xml).file_size if src.zip else os.path.getsize(src.xml)
     fh = src.open_xml()
     counter = _CountingReader(fh)
@@ -102,7 +157,13 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
             if tag == "Workout":
                 cur_workout = {"type": el.get("workoutActivityType", ""), "start": el.get("startDate"),
                                "end": el.get("endDate"), "routes": [], "dist": el.get("totalDistance"),
-                               "dist_unit": el.get("totalDistanceUnit"), "meta": {}}
+                               "dist_unit": el.get("totalDistanceUnit"), "meta": {},
+                               "duration": el.get("duration"), "duration_unit": el.get("durationUnit"),
+                               "kcal": el.get("totalEnergyBurned"), "kcal_unit": el.get("totalEnergyBurnedUnit"),
+                               "avg_hr": None, "max_hr": None}
+            elif tag == "Me":
+                profile = {"dob": el.get("HKCharacteristicTypeIdentifierDateOfBirth") or None,
+                           "sex": (el.get("HKCharacteristicTypeIdentifierBiologicalSex") or "").replace("HKBiologicalSex", "") or None}
             continue
         if tag == "Record":
             t = el.get("type")
@@ -113,30 +174,49 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
                 except (TypeError, ValueError):
                     v = None
                 if v is not None:
-                    v *= UNIT_FIX.get((col, el.get("unit")), 1.0)
+                    unit = el.get("unit")
+                    v *= UNIT_FIX.get((col, unit), 1.0)
+                    if col == "spo2" and v <= 1.0:
+                        v *= 100                      # stored as a fraction
+                    if col == "wrist_temp" and unit == "degF":
+                        v = (v - 32) / 1.8
                     if t in SUM_TYPES:
-                        sums[col][(_day(el.get("startDate")), el.get("sourceName", ""))] += v
+                        src_name = el.get("sourceName", "")
+                        sums[col][(_day(el.get("startDate")), src_name)] += v
+                        if col == "daylight_min":
+                            try:
+                                a, b = _utc(el.get("startDate", "")), _utc(el.get("endDate", ""))
+                                daylight.append((a[0] * 1440 + a[1], b[0] * 1440 + b[1]))
+                            except (ValueError, IndexError):
+                                pass
+                        if t == STEPS:
+                            try:
+                                od, mins, _ = _utc(el.get("startDate", ""))
+                                step_h[(od, mins // 60, src_name)] += v
+                            except (ValueError, IndexError):
+                                pass
                     else:
                         means[col][_day(el.get("startDate"))].append(v)
             elif t == HEART:
-                s = el.get("startDate", "")
                 try:
                     v = float(el.get("value"))
-                    o = (1 if s[20] == "+" else -1) * (int(s[21:23]) * 60 + int(s[23:25]))
-                    mins = int(s[11:13]) * 60 + int(s[14:16]) - o
-                    day = s[:10]
-                    od = ordc.get(day)
-                    if od is None:
-                        od = ordc[day] = datetime.strptime(day, "%Y-%m-%d").toordinal()
-                    od += mins // 1440
-                    k = (od, (mins % 1440) // 30)
+                    od, mins, off = _utc(el.get("startDate", ""))
+                    k = (od, mins // 30)
                     hr_sum[k] += v; hr_n[k] += 1
-                    hr_off[od][o / 60] += 1
+                    hr_off[od][off] += 1
                 except (TypeError, ValueError, IndexError):
                     pass
+            elif t == STAND:
+                # the watch's stand hours start on the hour of the local clock, so their
+                # minute past the UTC hour tells half- and quarter-hour time zones apart
+                try:
+                    od, mins, _ = _utc(el.get("startDate", ""))
+                    stand_min[od][mins % 60] += 1
+                except (ValueError, IndexError):
+                    pass
             elif t == SLEEP:
-                val = el.get("value") or ""
-                kind = "asleep" if "Asleep" in val else ("inbed" if "InBed" in val else "awake")
+                val = (el.get("value") or "").replace("HKCategoryValueSleepAnalysis", "")
+                kind = STAGE.get(val, "asleep" if "Asleep" in val else "awake")
                 tz = None
                 for m in el.iter("MetadataEntry"):
                     if m.get("key") == "HKTimeZone":
@@ -153,15 +233,28 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
         elif tag == "MetadataEntry" and cur_workout is not None:
             cur_workout["meta"][el.get("key")] = el.get("value")
         elif tag == "WorkoutStatistics" and cur_workout is not None:
-            if el.get("type", "").endswith("DistanceWalkingRunning") and el.get("sum"):
-                cur_workout["dist"], cur_workout["dist_unit"] = el.get("sum"), el.get("unit")
+            st_type = el.get("type", "")
+            if "Distance" in st_type and el.get("sum"):
+                if not cur_workout.get("dist_stat") or st_type.endswith("DistanceWalkingRunning"):
+                    cur_workout["dist"], cur_workout["dist_unit"], cur_workout["dist_stat"] = el.get("sum"), el.get("unit"), True
+            elif st_type.endswith("ActiveEnergyBurned") and el.get("sum"):
+                cur_workout["kcal"], cur_workout["kcal_unit"] = el.get("sum"), el.get("unit")
+            elif st_type.endswith("HeartRate"):
+                cur_workout["avg_hr"], cur_workout["max_hr"] = el.get("average"), el.get("maximum")
         elif tag == "Workout":
             if cur_workout["meta"].get("HKTimeZone"):
                 other_tz[_day(cur_workout["start"] or "")][cur_workout["meta"]["HKTimeZone"]] += 5
             workouts.append(cur_workout)
             cur_workout = None
             el.clear()
-        elif tag in ("ActivitySummary", "Correlation"):
+        elif tag == "ActivitySummary":
+            d = el.get("dateComponents")
+            if d:
+                rings.append({"date": d, "move_kcal": _num(el.get("activeEnergyBurned")), "move_goal": _num(el.get("activeEnergyBurnedGoal")),
+                              "exercise_min": _num(el.get("appleExerciseTime")), "exercise_goal": _num(el.get("appleExerciseTimeGoal")),
+                              "stand_h": _num(el.get("appleStandHours")), "stand_goal": _num(el.get("appleStandHoursGoal"))})
+            el.clear()
+        elif tag == "Correlation":
             el.clear()
         n += 1
         if cur_workout is None and tag in ("Record", "Workout") and n % 5000 == 0:
@@ -192,9 +285,42 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
                              "v": [hr_sum[k] / hr_n[k] for k in keys]})
         data.hr_profile = prof.pivot(index="d", columns="h", values="v").sort_index()
         data.hr_offset = pd.Series({pd.Timestamp(_date.fromordinal(d)): max(c, key=c.get) for d, c in hr_off.items()}).sort_index()
+    if step_h:
+        from datetime import date as _date
+        sh = pd.Series(step_h)
+        sh.index = pd.MultiIndex.from_tuples(sh.index, names=["d", "h", "src"])
+        sh = sh.groupby(level=["d", "h"]).max().unstack("h")   # larger of Watch and iPhone, per hour
+        sh.index = [pd.Timestamp(_date.fromordinal(int(d))) for d in sh.index]
+        data.steps_hourly = sh.reindex(columns=range(24)).sort_index()
+    data.profile = profile
+    if stand_min:
+        from datetime import date as _date
+        data.stand_minute = pd.DataFrame(
+            [{"date": pd.Timestamp(_date.fromordinal(od)), "minute": max(c, key=c.get), "n": sum(c.values()),
+              "share": max(c.values()) / sum(c.values())} for od, c in stand_min.items()]).set_index("date").sort_index()
+    data.sleep_hourly = _sleep_hourly(sleep)
+    if daylight:
+        D = np.array(daylight, dtype=np.int64) - 719163 * 1440      # ordinal minutes -> minutes since 1970
+        data.daylight = pd.DataFrame({"t0": D[:, 0], "t1": D[:, 1]}).drop_duplicates().sort_values("t0").reset_index(drop=True)
+    if rings:
+        R = pd.DataFrame(rings)
+        R["date"] = pd.to_datetime(R["date"], errors="coerce")
+        R = R.dropna(subset=["date"]).drop_duplicates("date", keep="last").set_index("date").sort_index()
+        data.rings = R[(R.move_kcal.fillna(0) > 0) | (R.stand_h.fillna(0) > 0) | (R.exercise_min.fillna(0) > 0)]
+    data.workouts = _workouts(workouts)
     # ----- nights & places -----
     progress("Working out sleep and places", 0.88)
-    data.nights, data.places = _nights(sleep)
+    data.nights, night_pl, data.sleep_segments = _nights(sleep)
+    data.places = night_pl[night_pl["country"].notna()] if not night_pl.empty else night_pl
+    # time zones that name no country (fixed offsets like GMT+0530, Etc/GMT-8) still give the exact UTC offset
+    exact = {}
+    if not night_pl.empty:
+        for d, tz in night_pl.loc[night_pl["country"].isna(), "tz"].items():
+            exact[d] = tz
+    for day, c in other_tz.items():
+        tz = max(c, key=c.get)
+        if not tz_country(tz):
+            exact.setdefault(pd.Timestamp(day), tz)
     if not data.nights.empty and "measure" in data.nights and (data.nights["measure"] == "in bed").any():
         n_ib = int((data.nights["measure"] == "in bed").sum())
         data.notes.append(f"{n_ib} nights had only time in bed (iPhone Bedtime or an older watch), not detected sleep; "
@@ -207,6 +333,20 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     if not data.tracks:
         data.notes.append("No GPS routes found in the export.")
     data.places = _more_places(data.places, other_tz, data.tracks)
+    from .. import clock
+    offs = {d: clock.tz_offset(tz, d) for d, tz in exact.items()}
+    offs = {d: o for d, o in offs.items() if o is not None}
+    if offs:
+        data.utc_offset = pd.Series(offs).sort_index()
+        n = data.fill_by_offset()
+        if n:
+            data.notes.append(f"{n} days were placed by a time zone that gives only a UTC offset (like GMT+05:30), "
+                              "matched to the country before or after.")
+    n, rep = clock.fill(data)
+    if n:
+        data.notes.append(f"{n} days between two recorded countries were placed by the rhythm of your day (when you move and sleep, in UTC).")
+    if clock.describe(rep):
+        data.notes.append(clock.describe(rep))
     data.notes += _coverage_notes(data)
     progress("Done", 1.0)
     return data
@@ -230,7 +370,7 @@ class _CountingReader(io.RawIOBase):
 def _more_places(places, other_tz, tracks):
     """Add days placed by time zones on other records, then by GPS route start points.
     Sleep time zones win; GPS fills only days with nothing else."""
-    from ..geo import have_geocoder, latlon_countries
+    from ..geo import latlon_countries
     pl = places.copy() if not places.empty else pd.DataFrame(columns=["tz", "country", "how"])
     for day, c in other_tz.items():
         d = pd.Timestamp(day)
@@ -240,7 +380,7 @@ def _more_places(places, other_tz, tracks):
         cc = tz_country(tz)
         if cc:
             pl.loc[d, ["tz", "country", "how"]] = [tz, cc, "time zone of a record"]
-    if tracks and have_geocoder():
+    if tracks:
         todo = [t for t in tracks if t.date not in pl.index]
         ccs = latlon_countries([(float(t.lat[0]), float(t.lon[0])) for t in todo])
         for t, cc in zip(todo, ccs):
@@ -258,14 +398,40 @@ def _coverage_notes(data):
     parts = ", ".join(f"{y}: {v:.0%}" for y, v in by_year.items())
     notes = [f"Location known for {known.mean():.0%} of days ({parts}). Sources: "
              + ", ".join(f"{n} days from {k}" for k, n in how.items()) + "."]
-    from ..geo import have_geocoder
-    if data.tracks and not have_geocoder():
-        notes.append("GPS routes weren't used for locations: install the optional reverse_geocoder package (pip install 'healthposters[geo]').")
     if known.mean() < 0.7:
         src = ("Apple Health only records where you were through time zones saved with sleep and workouts, and GPS routes."
                if data.source == "apple" else "Garmin records where you were only through activity locations, GPS tracks and the watch’s clock.")
         notes.append(src + " Days with none of these show as “Not recorded”: set a home country and add trips to fill them.")
     return notes
+
+
+def _sleep_hourly(sleep) -> pd.DataFrame:
+    """Minutes asleep (or in bed) in each UTC hour: rows UTC dates, columns 0-23.
+    Overlapping records (Watch, iPhone, other apps) count once."""
+    iv = []
+    for s, e, _tz, kind in sleep:
+        if kind == "awake":
+            continue
+        try:
+            a, b = _utc(s), _utc(e)
+        except (ValueError, IndexError):
+            continue
+        t0, t1 = a[0] * 1440 + a[1], b[0] * 1440 + b[1]
+        if 0 < t1 - t0 < 24 * 60:
+            iv.append((t0, t1))
+    if not iv:
+        return pd.DataFrame()
+    iv = np.array(iv, dtype=np.int64)
+    base = int(iv[:, 0].min() // 1440)
+    n = int(iv[:, 1].max() // 1440) - base + 1
+    diff = np.zeros(n * 1440 + 1, dtype=np.int32)
+    np.add.at(diff, iv[:, 0] - base * 1440, 1)
+    np.add.at(diff, iv[:, 1] - base * 1440, -1)
+    on = (np.cumsum(diff[:-1]) > 0).reshape(n, 24, 60).sum(axis=2)
+    keep = on.sum(axis=1) > 0
+    from datetime import date as _date
+    idx = [pd.Timestamp(_date.fromordinal(base + i)) for i in np.flatnonzero(keep)]
+    return pd.DataFrame(on[keep], index=idx, columns=range(24))
 
 
 def _union_hours(starts, ends) -> float:
@@ -285,23 +451,23 @@ def _union_hours(starts, ends) -> float:
 
 
 def _nights(sleep):
-    """Nights from sleep records. Uses detected sleep ("Asleep") where it exists and
-    falls back to time in bed (iPhone Bedtime, older watches) for nights without it.
-    Every sleep record's time zone, in bed or asleep, places that night."""
+    """Nights from sleep records. Uses detected sleep (any "Asleep" stage) where it
+    exists and falls back to time in bed (iPhone Bedtime, older watches) for nights
+    without it. Every sleep record's time zone, in bed or asleep, places that night.
+    Returns (nights, places, segments)."""
     if not sleep:
-        return pd.DataFrame(), pd.DataFrame()
+        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
     rows = []
     for s, e, tz, kind in sleep:
         try:
             st, en = datetime.strptime(s, TS), datetime.strptime(e, TS)
         except ValueError:
             continue
-        if tz:
-            try:
-                z = ZoneInfo(tz)
-                st, en = st.astimezone(z), en.astimezone(z)
-            except Exception:
-                tz = None
+        z = tzinfo_for(tz)
+        if z is not None:
+            st, en = st.astimezone(z), en.astimezone(z)
+        else:
+            tz = None
         rows.append((st.replace(tzinfo=None), en.replace(tzinfo=None), tz, kind))
     df = pd.DataFrame(rows, columns=["t0", "t1", "tz", "kind"])
     df = df[df["t1"] > df["t0"]]
@@ -310,25 +476,63 @@ def _nights(sleep):
     for night, grp in df.groupby("night"):
         tzs = grp["tz"].dropna()
         tz = tzs.mode().iat[0] if len(tzs) else None
-        use = grp[grp["kind"] == "asleep"]
+        use = grp[grp["kind"].isin(ASLEEP)]
         measure = "asleep"
         if use.empty:
             use, measure = grp[grp["kind"] == "inbed"], "in bed"
         if use.empty:
             out.append({"night": night, "tz": tz, "asleep_h": np.nan})
             continue
-        out.append({"night": night, "onset": use["t0"].min(), "wake": use["t1"].max(), "tz": tz, "measure": measure,
-                    "asleep_h": _union_hours(use["t0"], use["t1"])})
+        row = {"night": night, "onset": use["t0"].min(), "wake": use["t1"].max(), "tz": tz, "measure": measure,
+               "asleep_h": _union_hours(use["t0"], use["t1"])}
+        if grp["kind"].isin(["deep", "rem", "core"]).any():
+            for stg in ("deep", "rem", "core", "awake"):
+                part = grp[grp["kind"] == stg]
+                row[f"{stg}_h"] = _union_hours(part["t0"], part["t1"]) if len(part) else 0.0
+        out.append(row)
     allg = pd.DataFrame(out).set_index("night").sort_index()
     # place of each night -> the day it starts (any sleep record with a time zone counts)
     pl = allg[allg.tz.notna()][["tz"]].copy()
     pl["country"] = pl.tz.map(tz_country)
-    pl = pl[pl.country.notna()]
-    pl["how"] = "time zone of sleep"
+    pl["how"] = "time zone of sleep"        # rows without a country still give the night's UTC offset
     g = allg[(allg.asleep_h >= 2) & (allg.asleep_h < 15)].copy()
     g["onset_h"] = (g.onset - g.index).dt.total_seconds() / 3600
     g["wake_h"] = (g.wake - g.index).dt.total_seconds() / 3600
-    return g, pl
+    seg = df[df["night"].isin(g.index)][["night", "t0", "t1", "kind"]].rename(columns={"kind": "stage"})
+    staged = set(seg.loc[seg.stage.isin(["deep", "rem", "core"]), "night"])
+    # keep stages where the night has them; otherwise the plain asleep / in-bed spans
+    # staged nights keep their stages; other nights keep the plain asleep / in-bed spans
+    is_staged = seg.night.isin(staged)
+    seg = seg[(is_staged & seg.stage.isin(["deep", "core", "rem", "awake"])) | (~is_staged & seg.stage.isin(["asleep", "inbed"]))]
+    seg = seg.sort_values(["night", "t0"]).reset_index(drop=True)
+    return g, pl, seg
+
+
+def _workouts(workouts) -> pd.DataFrame:
+    rows = []
+    for w in workouts:
+        tz = w["meta"].get("HKTimeZone")
+        st, en = _local(w["start"], tz), _local(w["end"], tz)
+        if st is None:
+            continue
+        name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", (w["type"] or "Other").replace("HKWorkoutActivityType", "")).strip()
+        dur = _num(w.get("duration"))
+        if w.get("duration_unit") == "s":
+            dur /= 60
+        elif w.get("duration_unit") in ("hr", "h"):
+            dur *= 60
+        if not np.isfinite(dur) and en is not None:
+            dur = (en - st).total_seconds() / 60
+        dist = _num(w.get("dist")) * {"mi": 1.609344, "m": 0.001, "yd": 0.0009144, "km": 1.0}.get(w.get("dist_unit") or "km", 1.0)
+        kcal = _num(w.get("kcal")) * (1 / 4.184 if w.get("kcal_unit") == "kJ" else 1.0)
+        rows.append({"start": st, "end": en, "date": pd.Timestamp(st).normalize(), "type": name, "kind": workout_kind(name),
+                     "duration_min": dur, "distance_km": dist if dist and dist > 0 else np.nan,
+                     "kcal": kcal if kcal and kcal > 0 else np.nan, "avg_hr": _num(w.get("avg_hr")),
+                     "max_hr": _num(w.get("max_hr")), "tz": tz, "source": "apple"})
+    if not rows:
+        return pd.DataFrame()
+    W = pd.DataFrame(rows).sort_values("start").reset_index(drop=True)
+    return W[W.duration_min.fillna(0) > 0]
 
 
 def _parse_gpx(fh):

@@ -9,13 +9,13 @@ description = "Turn an Apple Health or Garmin export into print-ready infographi
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-dependencies = ["pandas>=2.0", "numpy>=1.24", "flask>=2.3"]
+dependencies = ["pandas>=2.0", "numpy>=1.24", "flask>=2.3", "tzdata"]
 
 [project.optional-dependencies]
 render = ["playwright>=1.40"]
 garmin = ["fitparse>=1.2"]
-geo = ["reverse_geocoder>=1.5"]
-all = ["playwright>=1.40", "fitparse>=1.2", "reverse_geocoder>=1.5"]
+geo = []   # kept so old install commands work: country borders are now bundled
+all = ["playwright>=1.40", "fitparse>=1.2"]
 dev = ["pytest>=7"]
 
 [project.scripts]
@@ -25,4 +25,4 @@ healthposters = "healthposters.cli:main"
 include = ["healthposters*"]
 
 [tool.setuptools.package-data]
-healthposters = ["data/*.tab"]
+healthposters = ["data/*.tab", "data/*.json.gz", "web/static/*"]

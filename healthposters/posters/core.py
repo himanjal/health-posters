@@ -8,7 +8,7 @@ import pandas as pd
 
 from ..geo import REGION_COLORS, country_name, region
 from .base import (ACC, BG, INK, LINE, NIGHT, NSUB, PANEL, SUB, Options, Poster, esc, f0, legend, month_labels,
-                   page, place_info, register, svg, track_days)
+                   page, place_info, register, svg, tip, track_days)
 
 STEP_SHADES = ["#EFE7D8", "#F3D2B5", "#EDB089", "#E2865A", "#C95A2E", "#7E2F12"]
 STEP_BINS = [0, 2000, 5000, 8000, 12000, 20000, 1e12]
@@ -20,6 +20,7 @@ class Calendar(Poster):
     id = "calendar"
     title = "Every day, one square"
     description = "A calendar of every day, shaded by steps, with GPS-activity days outlined."
+    group = "Movement"
 
     @classmethod
     def available(cls, data):
@@ -39,7 +40,7 @@ class Calendar(Poster):
         for i, y in enumerate(years):
             oy = i * blk
             ys = s[s.index.year == y]
-            g += f'<text x="0" y="{oy+12:.1f}" font-size="13" font-weight="700" fill="{INK}">{y}</text>'
+            g += f'<text x="0" y="{oy+12:.1f}" font-size="13" font-weight="700" fill="{INK}"{tip(f"{y}: {ys.sum():,.0f} steps", filt=f"year={y}")}>{y}</text>'
             g += f'<text x="0" y="{oy+26:.1f}" font-size="8.5" fill="{SUB}">{ys.sum()/1e6:.1f}M</text>'
             jan1 = pd.Timestamp(y, 1, 1); off = jan1.weekday()
             for d in pd.date_range(jan1, pd.Timestamp(y, 12, 31)):
@@ -51,7 +52,7 @@ class Calendar(Poster):
                     continue
                 k = int(np.searchsorted(STEP_BINS, v, side="right") - 1)
                 st = f' stroke="{INK}" stroke-width="1.4"' if d in outline else ""
-                g += f'<rect x="{xx:.1f}" y="{yy:.1f}" width="{cs:.1f}" height="{cs:.1f}" rx="2" fill="{STEP_SHADES[k]}"{st}/>'
+                g += f'<rect x="{xx:.1f}" y="{yy:.1f}" width="{cs:.1f}" height="{cs:.1f}" rx="2" fill="{STEP_SHADES[k]}"{st}{tip(f"{d:%a %-d %b %Y} | {v:,.0f} steps", day=d)}/>'
             if i == 0:
                 for m, lab in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]):
                     d = pd.Timestamp(y, m + 1, 1); wk = (d.dayofyear - 1 + off) // 7
@@ -82,6 +83,7 @@ class Wrapped(Poster):
     id = "wrapped"
     title = "Year wrapped"
     description = "One page per year: headline numbers, the year in steps and the countries visited."
+    group = "Overview"
     ACCENTS = ["#D2572B", "#3B73A8", "#2F6B5A", "#8A5A97", "#B0476B"]
 
     @classmethod
@@ -164,6 +166,7 @@ class RestingHR(Poster):
     id = "resting_hr"
     title = "The resting heartbeat"
     description = "Resting heart rate drawn like a seismograph, one row per year."
+    group = "Heart"
 
     @classmethod
     def available(cls, data):
@@ -183,7 +186,7 @@ class RestingHR(Poster):
         for i, y in enumerate(years):
             top = i * rowh + 14
             ys = s[s.index.year == y]
-            g += f'<text x="0" y="{top+12:.1f}" font-size="13" font-weight="700" fill="{INK}">{y}</text>'
+            g += f'<text x="0" y="{top+12:.1f}" font-size="13" font-weight="700" fill="{INK}"{tip(f"{y}: median {ys.median():.0f} bpm", filt=f"year={y}")}>{y}</text>'
             g += f'<text x="0" y="{top+28:.1f}" font-size="8.5" fill="{SUB}">median</text><text x="0" y="{top+42:.1f}" font-size="13" font-weight="700" fill="{ACC}">{ys.median():.0f}</text>'
             for v in ticks:
                 g += f'<line x1="{x0}" x2="736" y1="{Y(v,i):.1f}" y2="{Y(v,i):.1f}" stroke="{LINE}" stroke-width="{0.9 if v % 20 == 0 else 0.4}"/>'
@@ -239,6 +242,7 @@ class StepsByCountry(Poster):
     id = "steps_by_country"
     title = "Steps by country"
     description = "Bubble chart: each bubble's area is the total steps taken in that country."
+    group = "Places"
 
     @classmethod
     def available(cls, data):
@@ -266,7 +270,8 @@ class StepsByCountry(Poster):
             name = country_name(cc) if known else "Not recorded"
             tc = "#FFFFFF" if known else INK
             row = g.loc[cc]
-            circ += f'<circle cx="{X:.1f}" cy="{Y:.1f}" r="{R:.1f}" fill="{col}"/>'
+            circ += (f'<circle cx="{X:.1f}" cy="{Y:.1f}" r="{R:.1f}" fill="{col}"'
+                     + tip(f"{name} | {row['sum']:,.0f} steps over {int(row['size'])} days | {row['sum'] / row['size']:,.0f} a day", filt=f"country={cc}") + "/>")
             if R >= 44:
                 fs = min(30, R / 3.2, 1.7 * R / (len(name) * 0.6))
                 labs += (f'<text x="{X:.1f}" y="{Y-fs*0.15:.1f}" text-anchor="middle" font-size="{fs:.1f}" font-weight="700" fill="{tc}">{esc(name)}</text>'
@@ -290,7 +295,7 @@ class StepsByCountry(Poster):
                f'<span></span><span>Place</span><span style="text-align:right">Steps</span><span style="text-align:right">Days</span><span style="text-align:right">Avg/day</span></div>')
         cols = "".join(f'<div style="display:flex;flex-direction:column">{hdr}{"".join(rows[i*k:(i+1)*k])}</div>' for i in range(3))
         regs = sorted({region(c) if c != "??" else "Unknown" for c in g.index}, key=list(REGION_COLORS).index)
-        body = (legend(regs) + svg(bw, bh, circ + labs, "Bubble chart of total steps by country")
+        body = (legend(regs) + svg(bw, bh, circ + f'<g pointer-events="none">{labs}</g>', "Bubble chart of total steps by country")
                 + f'<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:18px;font-size:8.5px;font-variant-numeric:tabular-nums;line-height:1.2">{cols}</div>')
         unk = g.loc["??"] if "??" in g.index else None
         how = "the time zone saved with each night’s sleep" if data.source == "apple" else "where recorded activities started"
@@ -311,6 +316,7 @@ class Chapters(Poster):
     id = "chapters"
     title = "Chapters, side by side"
     description = "The same measures compared across periods of your life (default: your last three full years)."
+    group = "Overview"
     METRICS = [("Steps a day", "steps", "{:,.0f}", None), ("Resting heart rate", "rhr", "{:.0f} bpm", "lower is generally better"),
                ("Heart rate variability", "hrv", "{:.0f} ms", "higher is generally better"), ("Sleep", "sleep_h", "{:.1f} h", None),
                ("Walking speed", "walk_speed_kmh", None, "higher is generally better"), ("VO2 max", "vo2", "{:.1f}", "higher is generally better"),
@@ -388,6 +394,7 @@ class LightPaintings(Poster):
     id = "light_paintings"
     title = "Light paintings"
     description = "Every GPS-recorded activity traced as a glowing line on black."
+    group = "Workouts"
     MAX = 120
 
     @classmethod
@@ -422,7 +429,10 @@ class LightPaintings(Poster):
             px = ox + TW / 2 + (xx - (xx.max() + xx.min()) / 2) * sc
             py = oy + TH / 2 - (la - (la.max() + la.min()) / 2) * sc
             d = "M" + " L".join(f"{a:.1f} {b:.1f}" for a, b in zip(px, py))
-            out += f'<path d="{d}" fill="none" stroke="{neon.get(t.kind, neon["other"])}" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" filter="url(#glow)"/>'
+            out += (f'<path d="{d}" fill="none" stroke="{neon.get(t.kind, neon["other"])}" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" filter="url(#glow)"'
+                    + tip(f"{t.kind.title()} · {t.date:%a %-d %b %Y} | {opts.dist(t.distance_km):.1f} {opts.dist_unit}" + (f" · climbed {opts.height(t.ascent_m):,.0f} {opts.height_unit}" if np.isfinite(t.ascent_m) else ""), day=t.date) + "/>")
+            if opts.interactive:
+                out += f'<rect x="{ox:.1f}" y="{oy:.1f}" width="{TW:.1f}" height="{TH:.1f}" fill="transparent"' + tip(f"{t.kind.title()} · {t.date:%a %-d %b %Y} | {opts.dist(t.distance_km):.1f} {opts.dist_unit}", day=t.date) + "/>"
             out += f'<text x="{ox+TW/2:.1f}" y="{oy+TH+9:.1f}" text-anchor="middle" font-size="6.5" fill="{NSUB}">{t.date:%d %b %y} · {opts.dist(t.distance_km):.1f}{opts.dist_unit}</text>'
         kinds = sorted({t.kind for t in tr})
         leg = "".join(f'<span style="display:inline-flex;align-items:center;gap:6px"><i style="width:14px;height:3px;background:{neon.get(k, neon["other"])};display:inline-block"></i>{k.title()}</span>' for k in kinds)

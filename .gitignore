@@ -7,3 +7,8 @@ dist/
 /posters/
 *.zip
 export.xml
+# app build outputs
+packaging/icon.png
+packaging/icon.ico
+packaging/icon.icns
+packaging/icon.iconset/

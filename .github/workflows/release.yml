@@ -1,0 +1,74 @@
+# Builds the double-click app for Mac (Apple Silicon) and Windows.
+#  - Push a tag like v0.2.0 to build both and publish them as a GitHub release.
+#  - Or run it by hand (Actions → Build the app → Run workflow) to just build them as downloadable artifacts.
+name: Build the app
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            asset: HealthPosters-Mac.zip
+          - os: windows-latest
+            asset: HealthPosters-Windows.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Version from the tag
+        shell: bash
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then V="$(python -c 'import healthposters as h; print(h.__version__)')"; fi
+          echo "HP_VERSION=$V" >> "$GITHUB_ENV"
+          python - "$V" <<'PY'
+          import re, sys
+          v = sys.argv[1]
+          for p, pat, rep in (("healthposters/__init__.py", r'__version__ = "[^"]*"', f'__version__ = "{v}"'),
+                              ("pyproject.toml", r'^version = "[^"]*"', f'version = "{v}"')):
+              s = open(p).read(); open(p, "w").write(re.sub(pat, rep, s, count=1, flags=re.M))
+          PY
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ".[render]" pyinstaller pillow
+      - name: Test
+        run: |
+          python -m pip install pytest
+          python -m playwright install chromium
+          python -m pytest -q
+      - name: Icon
+        run: python packaging/make_icon.py
+      - name: Build
+        run: pyinstaller packaging/healthposters.spec --noconfirm
+      - name: Package (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          codesign --force --deep --sign - "dist/Health Posters.app"
+          ditto -c -k --sequesterRsrc --keepParent "dist/Health Posters.app" "${{ matrix.asset }}"
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path "dist/Health Posters.exe" -DestinationPath "${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+      - name: Publish to the release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.asset }}
+          body_path: packaging/RELEASE_NOTES.md

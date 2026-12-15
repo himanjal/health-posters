@@ -74,6 +74,51 @@ def _opts_from(form) -> dict:
             "events": [(d, l) for d, l in _parse_lines(form.get("events", ""), 2)]}
 
 
+def _safe_rel(name: str) -> str:
+    """A dropped file's relative path (folder drops keep theirs), made safe to write under the job folder."""
+    from werkzeug.utils import secure_filename
+    parts = [secure_filename(p) or "_" for p in name.replace("\\", "/").split("/") if p not in ("", ".", "..")]
+    return os.path.join(*parts) if parts else "upload"
+
+
+def _save_upload(files, d) -> tuple[str, str]:
+    """Save what was dropped: one file (a zip or export.xml) or many (an unzipped export, a folder,
+    or export.xml with its route files). Returns (path to load, name to show)."""
+    if len(files) == 1:
+        f = files[0]
+        ext = ".zip" if f.filename.lower().endswith(".zip") else os.path.splitext(f.filename)[1].lower()
+        if ext not in (".zip", ".xml"):
+            raise ValueError("That doesn't look like a health export: drop export.zip from the Health app, or Garmin's zip.")
+        path = os.path.join(d, "upload" + ext)
+        f.save(path)
+        return path, os.path.basename(f.filename)
+    root = os.path.join(d, "upload")
+    for f in files:
+        dest = os.path.join(root, _safe_rel(f.filename))
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        f.save(dest)
+    tops = {f.filename.replace("\\", "/").split("/")[0] for f in files}
+    name = tops.pop() if len(tops) == 1 and any("/" in f.filename for f in files) else f"{len(files)} files"
+    xml = None
+    for dirpath, _, names in os.walk(root):
+        for n in names:
+            if n.lower() == "export.xml" and (xml is None or len(dirpath) < len(os.path.dirname(xml))):
+                xml = os.path.join(dirpath, n)
+    if xml:
+        base = os.path.dirname(xml)
+        routes = os.path.join(base, "workout-routes")
+        for dirpath, _, names in os.walk(root):        # route files dropped loose next to export.xml
+            for n in names:
+                if n.lower().endswith(".gpx") and not os.path.abspath(dirpath).startswith(os.path.abspath(routes)):
+                    os.makedirs(routes, exist_ok=True)
+                    shutil.move(os.path.join(dirpath, n), os.path.join(routes, n))
+        return base, name
+    zips = [f for f in files if f.filename.lower().endswith(".zip")]
+    if len(zips) == 1 and len(files) == 1:
+        return os.path.join(root, _safe_rel(zips[0].filename)), name
+    return root, name                                  # e.g. an unzipped Garmin export
+
+
 def _build(jid):
     """(Re)generate poster HTML from the parsed data and the job's options."""
     d = _job_dir(jid)
@@ -112,8 +157,11 @@ def _run(jid, path):
 
 def create_app() -> Flask:
     app = Flask(__name__)
+    app.jinja_env.filters["country_name"] = country_name
     app.config["MAX_CONTENT_LENGTH"] = None
     os.makedirs(JOBS, exist_ok=True)
+    from . import explore
+    explore.register(app, _job_dir, _meta)
     countries = sorted({c for c in _tables()[0].values() if c}, key=country_name)
 
     @app.get("/")
@@ -124,27 +172,38 @@ def create_app() -> Flask:
                 jobs.append((jid, _meta(jid)))
             except Exception:
                 continue
+        from .. import updates
+        updates.check()
         return render_template_string(INDEX, jobs=jobs, countries=countries, country_name=country_name,
-                                      pw=playwright_ok(), version=__version__)
+                                      pw=playwright_ok(), version=__version__, update=updates.result())
 
     @app.post("/jobs")
     def new_job():
+        files = [f for f in request.files.getlist("export") if f and f.filename]
+        sample = bool(request.form.get("sample"))
+        form = request.form.to_dict()
+        if sample:
+            form.setdefault("person", "Alex")
+            form["person"] = form["person"].strip() or "Alex"
+            form["home"] = (form.get("home") or "").strip() or "US"
+        elif not files:
+            return redirect(url_for("index", error="Drop your export (the zip, or the unzipped folder) onto the page first."))
+        elif not (form.get("person") or "").strip() or not (form.get("home") or "").strip():
+            return redirect(url_for("index", error="Add the name for the posters and your home country."))
         jid = uuid.uuid4().hex[:12]
         d = _job_dir(jid)
         os.makedirs(d)
-        f = request.files.get("export")
-        local = (request.form.get("path") or "").strip()
-        if f and f.filename:
-            path = os.path.join(d, "upload" + (".zip" if f.filename.lower().endswith(".zip") else os.path.splitext(f.filename)[1]))
-            f.save(path)
-            name = f.filename
-        elif local and os.path.exists(os.path.expanduser(local)):
-            path = os.path.expanduser(local)
-            name = os.path.basename(path.rstrip("/"))
-        else:
-            shutil.rmtree(d)
-            return redirect(url_for("index", error="Choose an export file, or give the path to one on this computer."))
-        _save_meta(jid, status="loading", message="Starting", progress=0, name=name, created=time.time(), options=_opts_from(request.form))
+        try:
+            if sample:
+                from ..demo import make_demo
+                path = make_demo(os.path.join(d, "sample-export.zip"))
+                name = "Sample data (Alex, made up)"
+            else:
+                path, name = _save_upload(files, d)
+        except ValueError as e:
+            shutil.rmtree(d, ignore_errors=True)
+            return redirect(url_for("index", error=str(e)))
+        _save_meta(jid, status="loading", message="Starting", progress=0, name=name, created=time.time(), options=_opts_from(form))
         threading.Thread(target=_run, args=(jid, path), daemon=True).start()
         return redirect(url_for("job", jid=jid))
 
@@ -160,7 +219,11 @@ def create_app() -> Flask:
 
     @app.post("/jobs/<jid>/options")
     def options(jid):
-        _save_meta(jid, options=_opts_from(request.form), status="building")
+        new = _opts_from(request.form)
+        old = _meta(jid).get("options") or {}
+        new["person"] = new["person"] or old.get("person", "")     # name and home are required: keep them if left blank
+        new["home"] = new["home"] or old.get("home")
+        _save_meta(jid, options=new, status="building")
         try:
             _build(jid)
         except Exception as e:
@@ -236,6 +299,7 @@ def create_app() -> Flask:
 
     @app.post("/jobs/<jid>/delete")
     def delete(jid):
+        explore.forget(jid)
         shutil.rmtree(_job_dir(jid), ignore_errors=True)
         STATE.pop(jid, None)
         return redirect(url_for("index"))
@@ -244,6 +308,10 @@ def create_app() -> Flask:
 
 
 BASE_CSS = """
+.drop{border:2px dashed var(--line);border-radius:14px;padding:28px 18px;text-align:center;cursor:pointer;display:flex;flex-direction:column;gap:6px;align-items:center;margin:8px 0 12px;transition:border-color .15s,background .15s}
+.drop:hover,.drop:focus-visible,.drop.over{border-color:var(--acc);background:rgba(210,87,43,.06);outline:none}
+.drop.has{border-style:solid;border-color:var(--ink)}.drop.need{border-color:#c0392b}
+.drop .drop-ico{font-size:28px;line-height:1;opacity:.6}.drop b{font-size:17px}.drop .bar{width:100%;margin-top:8px}
 :root{--bg:#F4F0E8;--ink:#1F2A26;--sub:#5E6660;--line:#DCD5C6;--acc:#D2572B;--panel:#FFFFFF}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'DM Sans',system-ui,sans-serif}
 .w{max-width:1180px;margin:0 auto;padding:28px 20px 60px}
@@ -267,12 +335,13 @@ ul.clean{list-style:none;padding:0;margin:0}ul.clean li{padding:6px 0;border-bot
 """
 
 OPTIONS_FORM = """
-<label for="person">Name on the posters <small>(optional)</small></label>
-<input type="text" id="person" name="person" value="{{ o.get('person','') }}" placeholder="e.g. Alex">
+<label for="person">Name on the posters</label>
+<input type="text" id="person" name="person" value="{{ o.get('person','') }}" placeholder="e.g. Alex" required maxlength="40">
 <label for="units">Units</label>
 <select id="units" name="units"><option value="imperial" {{ 'selected' if o.get('units','imperial')=='imperial' }}>Miles and feet</option><option value="metric" {{ 'selected' if o.get('units')=='metric' }}>Kilometres and metres</option></select>
 <label for="home">Home country <small>(fills days with no recorded location)</small></label>
-<select id="home" name="home"><option value="">Don’t fill</option>{% for c in countries %}<option value="{{c}}" {{ 'selected' if o.get('home')==c }}>{{ country_name(c) }}</option>{% endfor %}</select>
+<select id="home" name="home" required><option value="" disabled {{ '' if o.get('home') else 'selected' }}>Choose your home country</option>{% for c in countries %}<option value="{{c}}" {{ 'selected' if o.get('home')==c }}>{{ country_name(c) }}</option>{% endfor %}</select>
+<p class="muted" style="margin:14px 0 0">Optional:</p>
 <label for="overrides">Trips to add by hand <small>one per line: start, end, country code</small></label>
 <textarea id="overrides" name="overrides" placeholder="2018-12-27, 2019-01-14, IN">{% for a,b,c in o.get('overrides',[]) %}{{a}}, {{b}}, {{c}}
 {% endfor %}</textarea>
@@ -287,19 +356,189 @@ OPTIONS_FORM = """
 INDEX = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Health posters</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet"><style>""" + BASE_CSS + """</style></head><body><div class="w">
 <h1>Health posters</h1><p class="sub">Turn an Apple Health or Garmin export into print-ready infographic posters. Everything stays on this computer.</p>
+{% if update %}<p class="card" style="padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b>A new version ({{ update.version }}) is available.</b><span class="muted" style="flex:1">You have {{ version }}. Download it, then replace the old app.</span><a class="btn acc" href="{{ update.url }}" target="_blank" rel="noopener">Download</a></p>{% endif %}
 {% if request.args.get('error') %}<p class="warn">{{ request.args.get('error') }}</p>{% endif %}
 {% if not pw[0] %}<p class="warn">Previews work, but PDF and PNG downloads need Playwright: <code>pip install playwright &amp;&amp; playwright install chromium</code></p>{% endif %}
-<form class="card two" method="post" action="/jobs" enctype="multipart/form-data">
+<form class="card two" method="post" action="/jobs" enctype="multipart/form-data" novalidate>
 <div><h2 style="margin-top:0">1 · Your export</h2>
-<label for="export">Export file <small>Apple: export.zip from the Health app · Garmin: the zip from “Export Your Data”</small></label>
-<input type="file" id="export" name="export" accept=".zip,.xml">
-<label for="path">…or the path to it on this computer <small>(faster for multi-GB exports)</small></label>
-<input type="text" id="path" name="path" placeholder="~/Downloads/export.zip">
+<div id="drop" class="drop" tabindex="0" role="button" aria-describedby="drophelp">
+<div class="drop-ico" aria-hidden="true">⤓</div>
+<b id="dropmsg">Drop your export here</b>
+<span id="drophelp" class="muted">export.zip from the Health app, Garmin's zip, or the unzipped folder · or <u>click to choose</u> (<a href="#" id="pickdir" style="color:inherit">a folder</a>)</span>
+<div class="bar" id="upbar" hidden><i></i></div>
+<input type="file" id="export" name="export" accept=".zip,.xml,.gpx,.json,.fit" multiple hidden>
+<input type="file" id="exportdir" webkitdirectory multiple hidden>
+</div>
 <p class="muted">How to export: on iPhone, Health → your picture → Export All Health Data. On Garmin, account.garmin.com → Data Management → Export Your Data.</p>
-<button type="submit" class="acc">Make my posters</button></div>
-<div><h2 style="margin-top:0">2 · Options <small>(change later)</small></h2>{% set o = {} %}""" + OPTIONS_FORM + """</div></form>
+<div class="row"><button type="submit" class="acc">Make my posters</button><button type="submit" name="sample" value="1" class="btn alt" formnovalidate>Try it with sample data</button></div></div>
+<div><h2 style="margin-top:0">2 · About you <small>(change later)</small></h2>{% set o = {} %}""" + OPTIONS_FORM + """</div></form>
+<script>{
+const form=document.querySelector('form[action="/jobs"]'), zone=document.getElementById('drop'), msg=document.getElementById('dropmsg'),
+      input=document.getElementById('export'), dir=document.getElementById('exportdir'), bar=document.getElementById('upbar');
+let picked=[];   // [{file, path}]
+const size=n=>n>1e9?(n/1e9).toFixed(1)+' GB':n>1e6?(n/1e6).toFixed(0)+' MB':Math.max(1,Math.round(n/1e3))+' KB';
+const show=()=>{if(!picked.length){msg.textContent='Drop your export here';zone.classList.remove('has');return}
+  const tot=picked.reduce((a,p)=>a+p.file.size,0), top=new Set(picked.map(p=>p.path.split('/')[0]));
+  msg.textContent=(picked.length===1?picked[0].file.name:(top.size===1&&picked[0].path.includes('/')?[...top][0]+' · ':'')+picked.length+' files')+' · '+size(tot);
+  zone.classList.add('has')};
+const take=list=>{picked=list;show()};
+async function walk(entry,prefix){
+  if(entry.isFile)return [await new Promise((ok,no)=>entry.file(f=>ok({file:f,path:prefix+f.name}),no))];
+  if(!entry.isDirectory)return [];
+  const rd=entry.createReader(), out=[];let batch;
+  do{batch=await new Promise((ok,no)=>rd.readEntries(ok,no));for(const e of batch)out.push(...await walk(e,prefix+entry.name+'/'))}while(batch.length);
+  return out}
+zone.addEventListener('click',e=>{if(e.target.id!=='pickdir')input.click()});
+zone.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();input.click()}});
+document.getElementById('pickdir').addEventListener('click',e=>{e.preventDefault();e.stopPropagation();dir.click()});
+input.addEventListener('change',()=>take([...input.files].map(f=>({file:f,path:f.name}))));
+dir.addEventListener('change',()=>take([...dir.files].map(f=>({file:f,path:f.webkitRelativePath||f.name}))));
+['dragenter','dragover'].forEach(t=>zone.addEventListener(t,e=>{e.preventDefault();zone.classList.add('over')}));
+['dragleave','drop'].forEach(t=>zone.addEventListener(t,e=>{e.preventDefault();zone.classList.remove('over')}));
+addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>e.preventDefault());   // a missed drop doesn't open the file
+zone.addEventListener('drop',async e=>{
+  const items=[...(e.dataTransfer.items||[])].map(i=>i.webkitGetAsEntry&&i.webkitGetAsEntry()).filter(Boolean);
+  if(items.length){const all=[];for(const it of items)all.push(...await walk(it,''));take(all.filter(p=>!p.path.split('/').pop().startsWith('.')))}
+  else take([...e.dataTransfer.files].map(f=>({file:f,path:f.name})))});
+form.addEventListener('submit',e=>{
+  if(e.submitter&&e.submitter.name==='sample')return;          // sample data: a normal submit
+  e.preventDefault();
+  if(!picked.length){zone.classList.add('need');msg.textContent='Drop your export here first';zone.focus();return}
+  if(!form.reportValidity())return;
+  const fd=new FormData();
+  for(const [k,v] of new FormData(form))if(!(v instanceof File))fd.append(k,v);
+  for(const p of picked)fd.append('export',p.file,p.path);
+  const x=new XMLHttpRequest();x.open('POST','/jobs');
+  bar.hidden=false;form.querySelectorAll('button').forEach(b=>b.disabled=true);
+  x.upload.onprogress=ev=>{if(ev.lengthComputable){bar.firstElementChild.style.width=(ev.loaded/ev.total*100)+'%';msg.textContent='Uploading to this computer’s app… '+Math.round(ev.loaded/ev.total*100)+'%'}};
+  x.onload=()=>{location.href=x.responseURL||'/'};
+  x.onerror=()=>{msg.textContent='Upload failed. Is the app still running?';form.querySelectorAll('button').forEach(b=>b.disabled=false)};
+  x.send(fd)});
+}</script>
 {% if jobs %}<h2>Earlier exports</h2><ul class="clean">{% for jid,m in jobs %}<li><a href="/jobs/{{jid}}">{{ m.get('name','export') }}</a> · {{ m.get('status') }} · {{ (m.get('summary') or {}).get('first_day','') }} – {{ (m.get('summary') or {}).get('last_day','') }}</li>{% endfor %}</ul>{% endif %}
 <p class="muted">v{{version}}</p></div></body></html>"""
+
+LIGHTBOX = r"""
+<div id="lb" class="lb" role="dialog" aria-modal="true" aria-label="Poster viewer" hidden>
+<div class="lb-top">
+  <div class="lb-cap"><span id="lb-n"></span><b id="lb-t"></b></div>
+  <div class="lb-tools">
+    <button type="button" class="lb-b" id="lb-out" aria-label="Zoom out" title="Zoom out (−)">−</button>
+    <button type="button" class="lb-b lb-w" id="lb-fit" aria-label="Fit to screen" title="Fit (0)">Fit</button>
+    <button type="button" class="lb-b" id="lb-in" aria-label="Zoom in" title="Zoom in (+)">+</button>
+    <span class="lb-sep"></span>
+    <a class="lb-b lb-w" id="lb-pdf" download>PDF</a><a class="lb-b lb-w" id="lb-png" download>PNG</a>
+    <a class="lb-b" id="lb-open" target="_blank" aria-label="Open in a new tab" title="Open in a new tab">↗</a>
+    <span class="lb-sep"></span>
+    <button type="button" class="lb-b" id="lb-x" aria-label="Close" title="Close (Esc)">✕</button>
+  </div>
+</div>
+<button type="button" class="lb-nav lb-prev" id="lb-prev" aria-label="Previous poster" title="Previous (←)">‹</button>
+<button type="button" class="lb-nav lb-next" id="lb-next" aria-label="Next poster" title="Next (→)">›</button>
+<div class="lb-view" id="lb-view"><div class="lb-stage" id="lb-stage"><iframe id="lb-f" title="Poster" tabindex="-1"></iframe><div class="lb-shield" id="lb-shield"></div><div class="lb-spin" id="lb-spin"></div></div></div>
+<div class="lb-hint" id="lb-hint">Scroll or pinch to zoom · drag to move · ← → for more</div>
+</div>
+<style>
+.lb{position:fixed;inset:0;z-index:50;background:rgba(10,14,16,.78);backdrop-filter:blur(6px) saturate(.9);-webkit-backdrop-filter:blur(6px) saturate(.9);
+  opacity:0;transition:opacity .22s ease;font-family:inherit;color:#EEF0EA;user-select:none;-webkit-user-select:none}
+.lb.on{opacity:1}
+.lb-top{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:16px;padding:14px 18px;z-index:3;pointer-events:none}
+.lb-top>*{pointer-events:auto}
+.lb-cap{display:flex;gap:12px;align-items:baseline;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:auto;
+  padding:8px 16px;border-radius:18px;background:rgba(18,24,28,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.lb-cap span{font-size:12px;letter-spacing:.12em;opacity:.65;font-variant-numeric:tabular-nums}.lb-cap b{font-size:17px;font-weight:600}
+.lb-tools{display:flex;gap:6px;align-items:center}
+.lb-b{height:36px;min-width:36px;padding:0 10px;border-radius:18px;border:1px solid rgba(255,255,255,.14);background:rgba(18,24,28,.72);color:#EEF0EA;
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:inline-flex;align-items:center;justify-content:center;
+  font-family:inherit;font-size:15px;font-weight:600;line-height:1;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s;box-sizing:border-box;
+  box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.lb-b:hover{background:rgba(40,50,56,.9);border-color:rgba(255,255,255,.3)}.lb-b:focus-visible,.lb-nav:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.lb-w{font-size:13px;padding:0 13px}.lb-sep{width:6px}
+.lb-nav{position:absolute;top:50%;transform:translateY(-50%);z-index:3;width:52px;height:52px;border-radius:26px;border:1px solid rgba(255,255,255,.14);
+  background:rgba(18,24,28,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:#fff;font-size:30px;display:flex;align-items:center;justify-content:center;
+  padding:0 0 4px;cursor:pointer;transition:background .15s,transform .15s;box-shadow:0 6px 18px rgba(0,0,0,.3)}
+.lb-nav:hover{background:rgba(40,50,56,.9);transform:translateY(-50%) scale(1.06)}.lb-prev{left:18px}.lb-next{right:18px}
+.lb-view{position:absolute;inset:0;overflow:hidden;touch-action:none}
+.lb-stage{position:absolute;left:0;top:0;width:816px;height:1088px;transform-origin:0 0;border-radius:4px;
+  box-shadow:0 30px 80px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.06);background:#fff}
+.lb-stage.anim{transition:transform .22s cubic-bezier(.2,.7,.2,1),opacity .2s ease}
+.lb-stage iframe{width:816px;height:1088px;border:0;display:block;border-radius:4px;background:#fff}
+.lb-shield{position:absolute;inset:0;cursor:zoom-in}.lb-shield.zoomed{cursor:grab}.lb-shield.drag{cursor:grabbing}
+.lb-spin{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px;border-radius:50%;border:3px solid rgba(0,0,0,.12);border-top-color:rgba(0,0,0,.45);animation:lbs .8s linear infinite;display:none}
+.lb-stage.loading .lb-spin{display:block}@keyframes lbs{to{transform:rotate(360deg)}}
+.lb-hint{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);font-size:12px;padding:7px 14px;border-radius:16px;background:rgba(18,24,28,.8);
+  opacity:.8;transition:opacity .6s;pointer-events:none}.lb-hint.gone{opacity:0}
+@media (max-width:700px){.lb-nav{width:42px;height:42px;font-size:26px}.lb-prev{left:8px}.lb-next{right:8px}.lb-w{display:none}.lb-sep{display:none}}
+@media (prefers-reduced-motion:reduce){.lb,.lb-stage.anim{transition:none}}
+.thumb{cursor:zoom-in}
+</style>
+<script>{
+const thumbs=[...document.querySelectorAll('.thumb[data-poster]')];
+if(thumbs.length){
+const jid=location.pathname.split('/')[2], $=id=>document.getElementById(id);
+const lb=$('lb'),view=$('lb-view'),stage=$('lb-stage'),frame=$('lb-f'),shield=$('lb-shield'),hint=$('lb-hint');
+const W=816,H=1088,MAXZ=5;
+let i=0,s=1,tx=0,ty=0,fitS=1,opener=null,shown=false;
+const names=thumbs.map(t=>t.dataset.poster), title=n=>n.replace(/-/g,' ').replace(/^./,c=>c.toUpperCase());
+const pads=()=>innerWidth<700?{x:12,top:64,bot:16}:{x:90,top:70,bot:24};
+function fit(){const p=pads();fitS=Math.min((innerWidth-2*p.x)/W,(innerHeight-p.top-p.bot)/H);return fitS}
+function apply(anim){stage.classList.toggle('anim',!!anim);stage.style.transform=`translate(${tx}px,${ty}px) scale(${s})`;
+  shield.classList.toggle('zoomed',s>fitS*1.01)}
+function clamp(){const w=W*s,h=H*s,vw=innerWidth,vh=innerHeight,p=pads();
+  if(w<=vw-2*p.x)tx=(vw-w)/2;else tx=Math.min(p.x,Math.max(vw-p.x-w,tx));
+  if(h<=vh-p.top-p.bot)ty=p.top+(vh-p.top-p.bot-h)/2;else ty=Math.min(p.top,Math.max(vh-p.bot-h,ty))}
+function reset(anim){s=fit();clamp();apply(anim)}
+function zoomAt(f,cx,cy,anim){const ns=Math.max(fitS,Math.min(fitS*MAXZ,s*f));const k=ns/s;tx=cx-(cx-tx)*k;ty=cy-(cy-ty)*k;s=ns;clamp();apply(anim)}
+function show(n,dir){
+  i=(n+names.length)%names.length;const nm=names[i];
+  $('lb-n').textContent=`${i+1} / ${names.length}`;$('lb-t').textContent=title(nm);
+  $('lb-pdf').href=`/jobs/${jid}/file/${nm}.pdf`;$('lb-png').href=`/jobs/${jid}/file/${nm}.png?dpi=300`;$('lb-open').href=`/jobs/${jid}/poster/${nm}.html`;
+  stage.classList.add('loading');stage.style.opacity=0;
+  reset(false);
+  if(dir){tx+=dir*40;apply(false)}
+  frame.onload=()=>{stage.classList.remove('loading');requestAnimationFrame(()=>{stage.style.opacity=1;reset(true)})};
+  frame.src=`/jobs/${jid}/poster/${nm}.html`;
+  history.replaceState(null,'',`#poster=${encodeURIComponent(nm)}`)}
+function open(n,from){opener=from||null;lb.hidden=false;document.body.style.overflow='hidden';shown=true;
+  requestAnimationFrame(()=>lb.classList.add('on'));show(n,0);$('lb-x').focus();
+  hint.classList.remove('gone');clearTimeout(open.t);open.t=setTimeout(()=>hint.classList.add('gone'),2600)}
+function close(){if(!shown)return;shown=false;lb.classList.remove('on');document.body.style.overflow='';
+  history.replaceState(null,'',location.pathname+location.search);
+  setTimeout(()=>{lb.hidden=true;frame.src='about:blank'},220);if(opener)opener.focus()}
+thumbs.forEach((t,k)=>t.addEventListener('click',e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.button)return;e.preventDefault();open(k,t)}));
+$('lb-x').onclick=close;$('lb-prev').onclick=()=>show(i-1,-1);$('lb-next').onclick=()=>show(i+1,1);
+$('lb-in').onclick=()=>zoomAt(1.5,innerWidth/2,innerHeight/2,true);$('lb-out').onclick=()=>zoomAt(1/1.5,innerWidth/2,innerHeight/2,true);$('lb-fit').onclick=()=>reset(true);
+view.addEventListener('click',e=>{if(e.target===view)close()});
+addEventListener('resize',()=>{if(shown){const was=s<=fitS*1.01;fit();if(was)reset(false);else{clamp();apply(false)}}});
+addEventListener('keydown',e=>{if(!shown)return;
+  if(e.key==='Escape'){e.preventDefault();close()}
+  else if(e.key==='ArrowRight'){e.preventDefault();show(i+1,1)}else if(e.key==='ArrowLeft'){e.preventDefault();show(i-1,-1)}
+  else if(e.key==='+'||e.key==='='){zoomAt(1.5,innerWidth/2,innerHeight/2,true)}else if(e.key==='-'||e.key==='_'){zoomAt(1/1.5,innerWidth/2,innerHeight/2,true)}
+  else if(e.key==='0'){reset(true)}
+  else if(e.key==='Tab'){const f=[...lb.querySelectorAll('button,a[href]')].filter(x=>x.offsetParent);const a=f.indexOf(document.activeElement);
+    if(e.shiftKey&&a<=0){e.preventDefault();f[f.length-1].focus()}else if(!e.shiftKey&&a===f.length-1){e.preventDefault();f[0].focus()}}});
+view.addEventListener('wheel',e=>{if(!shown)return;e.preventDefault();zoomAt(Math.exp(-e.deltaY*(e.ctrlKey?0.01:0.0022)),e.clientX,e.clientY,false)},{passive:false});
+// pointers: drag to pan, pinch to zoom, swipe to change poster, double-click to zoom in and out
+const pts=new Map();let start=null,pinch=null,lastTap=0,moved=false;
+shield.addEventListener('pointerdown',e=>{shield.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});moved=false;
+  if(pts.size===1)start={x:e.clientX,y:e.clientY,tx,ty,t:Date.now()};
+  if(pts.size===2){const[a,b]=[...pts.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),s,cx:(a.x+b.x)/2,cy:(a.y+b.y)/2,tx,ty}}});
+shield.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pinch&&pts.size>=2){const[a,b]=[...pts.values()];const d=Math.hypot(a.x-b.x,a.y-b.y);const ns=Math.max(fitS,Math.min(fitS*MAXZ,pinch.s*d/pinch.d));
+    const k=ns/pinch.s;tx=pinch.cx-(pinch.cx-pinch.tx)*k;ty=pinch.cy-(pinch.cy-pinch.ty)*k;s=ns;clamp();apply(false);moved=true;return}
+  if(!start)return;const dx=e.clientX-start.x,dy=e.clientY-start.y;if(Math.abs(dx)+Math.abs(dy)>4)moved=true;
+  if(s>fitS*1.01){shield.classList.add('drag');tx=start.tx+dx;ty=start.ty+dy;clamp();apply(false)}
+  else{tx=start.tx+dx;apply(false)}});
+function up(e){pts.delete(e.pointerId);shield.classList.remove('drag');if(pts.size<2)pinch=null;
+  if(pts.size===0&&start){const dx=e.clientX-start.x,fast=Date.now()-start.t<600;
+    if(s<=fitS*1.01){if(Math.abs(dx)>70&&fast){show(i+(dx<0?1:-1),dx<0?1:-1)}else reset(true)}
+    if(!moved){const now=Date.now();if(now-lastTap<320){if(s>fitS*1.01)reset(true);else zoomAt(2.5,e.clientX,e.clientY,true);lastTap=0}else lastTap=now}
+    start=null}}
+shield.addEventListener('pointerup',up);shield.addEventListener('pointercancel',up);
+const h=decodeURIComponent((location.hash.match(/poster=([^&]+)/)||[])[1]||'');if(h&&names.includes(h))open(names.indexOf(h),thumbs[names.indexOf(h)]);
+}}</script>
+"""
+
 
 JOB = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your posters</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet"><style>""" + BASE_CSS + """</style></head><body><div class="w">
@@ -313,19 +552,23 @@ JOB = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="
 {% set s = m.summary %}
 <p class="sub">{{ s.days }} days · {{ s.first_day }} – {{ s.last_day }} · {{ s.nights }} nights of sleep · {{ s.countries }} countries · {{ s.tracks }} GPS activities · from {{ s.source|title }}</p>
 {% if not pw[0] %}<p class="warn">PDF and PNG downloads need Playwright: <code>pip install playwright &amp;&amp; playwright install chromium</code></p>{% endif %}
-<div class="row" style="margin-bottom:18px"><a class="btn acc" href="/jobs/{{jid}}/all.zip?dpi=150">Download all (PDF + PNG)</a><a class="btn alt" href="/jobs/{{jid}}/all.zip?dpi=300">Download all, print quality (300 DPI)</a></div>
-<div class="grid">{% for p in m.posters %}<div class="tile"><a class="thumb" href="/jobs/{{jid}}/poster/{{p}}.html" target="_blank" aria-label="Open {{p}} full size"><iframe src="/jobs/{{jid}}/poster/{{p}}.html" title="{{p}}" loading="lazy" tabindex="-1"></iframe></a>
+<div class="card" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:18px;background:var(--ink);color:#fff;border:0">
+<div style="flex:1;min-width:260px"><b style="font-size:20px">Explore your data</b><br><span style="opacity:.8">Every poster as a live dashboard: filter by dates, places and weekdays, tune each view, hover for details and click any day to see everything recorded on it.</span></div>
+<a class="btn acc" href="/jobs/{{jid}}/explore">Open the dashboard →</a></div>
+<div class="row" style="margin-bottom:18px"><a class="btn alt" href="/jobs/{{jid}}/all.zip?dpi=150">Download all (PDF + PNG)</a><a class="btn alt" href="/jobs/{{jid}}/all.zip?dpi=300">Download all, print quality (300 DPI)</a></div>
+<div class="grid">{% for p in m.posters %}<div class="tile"><a class="thumb" href="/jobs/{{jid}}/poster/{{p}}.html" target="_blank" data-poster="{{p}}" data-i="{{loop.index0}}" aria-label="View {{ p.replace('-',' ') }}"><iframe src="/jobs/{{jid}}/poster/{{p}}.html" title="{{p}}" loading="lazy" tabindex="-1"></iframe></a>
 <div class="row"><b style="flex:1">{{ p.replace('-',' ')|capitalize }}</b><a class="btn alt" href="/jobs/{{jid}}/file/{{p}}.pdf">PDF</a><a class="btn alt" href="/jobs/{{jid}}/file/{{p}}.png?dpi=300">PNG</a></div></div>{% endfor %}</div>
 {% set skipped = m.catalogue|selectattr('available','equalto',false)|list %}
 {% if skipped %}<h2>Not made from this export</h2><ul class="clean">{% for c in skipped %}<li><b>{{ c.title }}</b>: {{ c.reason }}</li>{% endfor %}</ul>{% endif %}
 {% if m.gaps %}<h2>Stretches with no recorded location</h2>
 <p class="muted">Your export has no location clue for these days. Some are counted as your home country, or as the country recorded on both sides of the gap; others aren’t counted anywhere. If any was a trip, add it under “Trips to add by hand” below (start, end, country code) and redraw.</p>
 <div style="overflow-x:auto"><table style="border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums">
-<thead><tr style="text-align:left;color:var(--sub)"><th style="padding:6px 8px">From</th><th style="padding:6px 8px">To</th><th style="padding:6px 8px;text-align:right">Days</th><th style="padding:6px 8px">Between</th><th style="padding:6px 8px">Now counted as</th><th style="padding:6px 8px">Copy as a trip</th></tr></thead><tbody>
+<thead><tr style="text-align:left;color:var(--sub)"><th style="padding:6px 8px">From</th><th style="padding:6px 8px">To</th><th style="padding:6px 8px;text-align:right">Days</th><th style="padding:6px 8px">Between</th><th style="padding:6px 8px">Now counted as</th><th style="padding:6px 8px">Clues from those days</th><th style="padding:6px 8px">Copy as a trip</th></tr></thead><tbody>
 {% for g in m.gaps[:60] %}<tr style="border-top:1px solid var(--line)"><td style="padding:6px 8px">{{ g.start }}</td><td style="padding:6px 8px">{{ g.end }}</td><td style="padding:6px 8px;text-align:right">{{ g.days }}</td>
 <td style="padding:6px 8px">{{ country_name(g.before) if g.before else '—' }} → {{ country_name(g.after) if g.after else '—' }}</td>
 <td style="padding:6px 8px">{% if not g.filled_as %}Not recorded{% elif g.basis == 'home' %}{{ country_name(g.filled_as) }} (home){% else %}{{ country_name(g.filled_as) }} (same on both sides){% endif %}</td>
-<td style="padding:6px 8px"><code>{{ g.start }}, {{ g.end }}, ??</code></td></tr>{% endfor %}</tbody></table></div>
+<td style="padding:6px 8px">{% if g.clock %}{{ g.clock.label or '' }}{% if g.clock.away %} <b>· not {{ country_name(g.before) if g.before else '' }}{% if g.after and g.after != g.before %}{{ ' or ' if g.before else '' }}{{ country_name(g.after) }}{% endif %}</b>{% endif %}{% if g.clock.guess %}<br><span class="muted">like {{ g.clock.guess|map('country_name')|join(', ') }}</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
+<td style="padding:6px 8px"><code>{{ g.start }}, {{ g.end }}, {{ g.clock.guess[0] if g.clock and g.clock.away and g.clock.guess|length == 1 else '??' }}</code></td></tr>{% endfor %}</tbody></table></div>
 {% if m.gaps|length > 60 %}<p class="muted">Showing the 60 most recent of {{ m.gaps|length }}.</p>{% endif %}{% endif %}
 <h2>Fill gaps from Google Maps Timeline</h2>
 <form class="card" method="post" action="/jobs/{{jid}}/timeline" enctype="multipart/form-data">
@@ -339,6 +582,7 @@ JOB = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="
 {% endif %}
 <form method="post" action="/jobs/{{jid}}/delete" style="margin-top:28px"><button class="btn alt" type="submit">Delete this export and its posters</button></form>
 <script>{const fit=()=>document.querySelectorAll('.thumb').forEach(t=>{const f=t.querySelector('iframe');if(f)f.style.transform='scale('+(t.clientWidth/816)+')'});addEventListener('resize',fit);fit()}</script>
+""" + LIGHTBOX + """
 </div></body></html>"""
 
 
