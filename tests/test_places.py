@@ -48,7 +48,7 @@ def test_clock_fills_hidden_days_correctly(demo):
     d, known, hidden = _hide(demo, ranges)
     unknown = int(d.country_by_day().isna().sum())
     n, rep = clock.fill(d, known=known)
-    assert rep["used"] == {"rhythm": True, "free": rep["used"]["free"], "stand": True, "sun": True} and rep["precision"] >= 0.98
+    assert rep["used"]["rhythm"] and rep["used"]["stand"] and rep["used"]["sun"] and rep["precision"] >= 0.98
     assert rep["sun"]["false_reject"] == 0
     got = d.places.reindex(hidden)["country"].dropna()
     assert len(got) >= 0.5 * unknown                      # most hidden travel days come back
@@ -109,3 +109,30 @@ def test_clock_is_not_used_when_it_fails_its_test(demo):
     d, known, _ = _hide(d, [("2025-07-01", "2025-07-08")])
     n, rep = clock.fill(d, known=known)
     assert n == 0 and not rep["used"]["rhythm"]
+
+
+def test_hidden_whole_hour_trip_found_by_rhythm(demo):
+    # Japan (UTC+9) hidden with home on both sides and no daylight data: stand hours stay on :00,
+    # so only the rhythm can tell; it must rule the USA out for the trip and nothing else
+    d = copy.deepcopy(demo)
+    d.daylight = pd.DataFrame()
+    d, known, _ = _hide(d, [("2023-04-01", "2023-04-25")])
+    n, rep = clock.fill(d, known=known)
+    assert rep["used"]["away"]
+    out = d.not_here
+    trip = out.loc["2023-04-08":"2023-04-19"]
+    assert len(trip) >= 8 and (trip == "US").all()
+    assert not len(out.loc["2023-04-01":"2023-04-06"]) and not len(out.loc["2023-04-21":"2023-04-25"])
+    c = d.with_places("US").country_by_day()
+    assert c.loc["2023-04-10":"2023-04-17"].isna().all() and (c.loc["2023-04-01":"2023-04-05"] == "US").all()
+    g = next(g for g in d.with_places("US").place_gaps(min_days=2) if g["start"] <= "2023-04-12" <= g["end"])
+    assert g["clock"]["away"] and "JP" in g["clock"]["guess"][:3]
+
+
+def test_hints_dont_offer_far_away_giants(demo):
+    # the India trip hidden: daylight seen from one place a day can't be the USA (Hawaii fits some
+    # records, Alaska others, but no single place fits a day of Indian daylight)
+    d, known, _ = _hide(demo, [("2023-12-14", "2024-01-08")])
+    clock.fill(d, known=known)
+    g = next(g for g in d.place_gaps(min_days=2) if g["start"] <= "2023-12-20" <= g["end"])
+    assert "US" not in g["clock"]["guess"] and "AQ" not in g["clock"]["guess"]

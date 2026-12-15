@@ -9,11 +9,13 @@ It prints counts and names only, never health values, so the output is safe to s
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from collections import Counter, defaultdict
 
 import pandas as pd
 
 from .loaders import detect, load
+from .geo import tzinfo_for
 from .loaders.apple import _Source
 
 
@@ -42,8 +44,17 @@ def _scan_apple(path, ranges):
         tag = el.tag
         if tag == "Record":
             d = (el.get("startDate") or "")[:10]
-            if el.get("type", "").endswith("SleepAnalysis") and len(el.get("startDate", "")) >= 13 and int(el.get("startDate")[11:13]) < 14:
-                d = (pd.Timestamp(d) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")   # early-morning sleep belongs to the night before
+            if el.get("type", "").endswith("SleepAnalysis"):
+                # a night belongs to the evening it starts, in the time zone it was slept in
+                tz = next((m.get("value") for m in el.iter("MetadataEntry") if m.get("key") == "HKTimeZone"), None)
+                try:
+                    t = pd.Timestamp(datetime.strptime(el.get("startDate", ""), "%Y-%m-%d %H:%M:%S %z"))
+                    z = tzinfo_for(tz)
+                    if z is not None:
+                        t = t.tz_convert(z)
+                    d = (t.tz_localize(None) - pd.Timedelta(hours=14)).strftime("%Y-%m-%d")
+                except (ValueError, TypeError):
+                    pass
             if d in days:
                 f = facts[d]
                 t = el.get("type", "").replace("HKQuantityTypeIdentifier", "").replace("HKCategoryTypeIdentifier", "")
@@ -108,7 +119,7 @@ def diagnose(path, home=None, trips=None, min_days=3, only=None, print_fn=print)
                  f"now {'counted as ' + g['filled_as'] if g.get('filled_as') else 'not counted'})")
         h = g.get("clock")
         if h:
-            names = {"stand": "watch stand hours", "sun": "daylight", "rhythm": "daily rhythm"}
+            names = {"stand": "watch stand hours", "sun": "daylight", "rhythm": "daily rhythm", "ruled": "ruled out day by day"}
             print_fn(f"   clues ({', '.join(names[e] for e in h['evidence'])}): "
                      + (f"{h['label']}; " if h.get("label") else "")
                      + ("ruled out the country before and after; " if h["away"] else "")
@@ -118,7 +129,7 @@ def diagnose(path, home=None, trips=None, min_days=3, only=None, print_fn=print)
             print_fn("   (record-level details are only available for Apple exports)\n")
             continue
         print_fn(f"   days with any records: {active}/{len(rng)}")
-        print_fn("   sleep records (by night): " + (", ".join(f"{v}× {k}" for k, v in agg["sleep"].most_common()) or "none"))
+        print_fn("   sleep records (by local night): " + (", ".join(f"{v}× {k}" for k, v in agg["sleep"].most_common()) or "none"))
         print_fn("   workouts: " + (", ".join(f"{v}× {k}" for k, v in agg["workouts"].most_common()) or "none")
                  + (f"; {agg['routes']} with GPS routes" if agg["routes"] else ""))
         print_fn("   written by: " + (", ".join(f"{k} ({v})" for k, v in agg["sources"].most_common(6)) or "nothing"))

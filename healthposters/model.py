@@ -397,6 +397,8 @@ class HealthData:
                 h = hint(self, a, b, prev.iat[-1] if len(prev) else None, nxt.iat[0] if len(nxt) else None)
             if basis == "between" and len(idx) < min_between and not (h and h["away"]):
                 continue  # a few untracked nights at the same place are normal
+            if basis == "between" and h and h.get("confirms") and not h["away"]:
+                continue  # the day's own clues point at the country it's counted as
             out.append({"start": str(a.date()), "end": str(b.date()), "days": len(idx), "basis": basis,
                         "filled_as": None if c[idx].isna().all() else c[idx].dropna().iat[0],
                         "before": prev.iat[-1] if len(prev) else None, "after": nxt.iat[0] if len(nxt) else None,
@@ -404,18 +406,22 @@ class HealthData:
         return out
 
     def _split_by_stand(self, idx: pd.DatetimeIndex, min_len: int = 2) -> list[pd.DatetimeIndex]:
-        """Split a stretch where the watch's stand hours change their minute past the UTC hour
-        (e.g. :00 at home, :30 in India): each part was lived on a different clock."""
+        """Split a stretch where the clues change: the watch's stand hours start at a different
+        minute past the UTC hour (:00 at home, :30 in India), or the countries ruled out change.
+        Each part was lived on a different clock."""
+        if len(idx) < 2 * min_len:
+            return [idx]
         st = self.stand_minute
-        if st.empty or len(idx) < 2 * min_len:
+        m = (st[(st["n"] >= 6) & (st["share"] >= 0.8)]["minute"].reindex(idx).ffill().bfill()
+             if not st.empty else pd.Series(np.nan, index=idx))
+        nh = self.not_here.reindex(idx).fillna("") if len(self.not_here) else pd.Series("", index=idx)
+        key = m.astype(str) + "|" + nh.astype(str)
+        if key.nunique() < 2:
             return [idx]
-        m = st[(st["n"] >= 6) & (st["share"] >= 0.8)]["minute"].reindex(idx).ffill().bfill()
-        if m.isna().all() or m.nunique() < 2:
-            return [idx]
-        seg = (m != m.shift()).cumsum()
-        parts = [pd.DatetimeIndex(g) for _, g in m.groupby(seg).groups.items()]
+        seg = (key != key.shift()).cumsum()
+        parts = [pd.DatetimeIndex(g) for _, g in key.groupby(seg).groups.items()]
         merged = []
-        for p in parts:                  # a day or two of a different minute is travel, not a stay
+        for p in parts:                  # a day or two of different clues is travel, not a stay
             if merged and len(p) < min_len:
                 merged[-1] = merged[-1].append(p)
             else:

@@ -163,7 +163,7 @@ write(pages, "posters", formats=("pdf", "png"), dpi=300)
   | GPS: start of each workout route or .fit track (offline, from bundled country borders) | ✓ | ✓ |
   | Apple Watch stand hours: they start on the *local* hour, so half- and quarter-hour time zones (India +5:30, Nepal +5:45, …) show exactly, and a day at :30 can't have been in the USA | ✓ | – |
   | Daylight (watchOS 10+): the watch logs time in daylight with its moment in UTC, and the sun is up only in some places at a given moment. Rules out a country where the sun was down everywhere at that time | ✓ | – |
-  | Your daily rhythm: when you move, in UTC. Picks between the country before and after a gap when their clocks differ by 2+ hours | ✓ | – |
+  | Your daily rhythm: when you move, in UTC. Picks between the country before and after a gap when their clocks differ by 2+ hours, and finds runs of 3+ days clearly lived on another country's clock (a trip hidden in a long stretch at home) | ✓ | – |
   | Start coordinates of each activity | – | ✓ |
   | Watch clock (local vs GMT time on daily summaries, sleep and activities): fills a gap between two countries when the day's UTC offset matches only one of them | – | ✓ |
   | Gap between two days in the same country: that country | ✓ | ✓ |
@@ -180,7 +180,7 @@ write(pages, "posters", formats=("pdf", "png"), dpi=300)
   didn't record), and (2) stop a gap being filled with the country around it, or with your home country, when the
   day's own clues rule that country out. Each load reports how they did (*“Clock check on 1,332 days with a known
   place: …”*). For gaps they can't fill, the list of stretches without a location shows what the clues allow
-  (“UTC+5:45 · not USA, like Nepal”), and long stretches are split where the stand-hour minute changes, so a trip
+  (“UTC+5:45 · not USA, like Nepal”; countries are listed if, on each day, one place in them had the sun up for all of that day's daylight, nearest first), and long stretches are split where the stand-hour minute changes, so a trip
   hidden inside a long gap shows as its own row.
 
   Time zones are read in any form Apple writes them: current and old names (`Asia/Calcutta`, `Asia/Katmandu`), and

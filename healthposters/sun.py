@@ -64,3 +64,23 @@ def possible(t0: np.ndarray, t1: np.ndarray, cc: str) -> np.ndarray:
     ts = np.stack([t0, (t0 + t1) / 2, t1], axis=1)                  # records x 3
     el = elevation(ts[:, :, None], lat[None, None, :], lon[None, None, :])
     return el.max(axis=(1, 2)) > TWILIGHT
+
+
+def fits_days(t0: np.ndarray, t1: np.ndarray, day: np.ndarray, cc: str, allow: int = 1) -> bool:
+    """Could all these days have been spent in ``cc``? Each day must have one place in the
+    country where the sun was up for every daylight record of that day (people don't cross
+    a continent in a day; a whole country, Alaska to Hawaii, would fit anything). ``allow``
+    days may fail (travel days)."""
+    lat, lon = country_points(cc)
+    if not len(lat) or not len(t0):
+        return True
+    t1 = np.maximum(t1, t0)
+    ts = np.stack([t0, (t0 + t1) / 2, t1], axis=1)
+    up = elevation(ts[:, :, None], lat[None, None, :], lon[None, None, :]).max(axis=1) > TWILIGHT   # records x points
+    bad = 0
+    for d in np.unique(day):
+        if not up[day == d].all(axis=0).any():
+            bad += 1
+            if bad > allow:
+                return False
+    return True
