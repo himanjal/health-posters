@@ -10,8 +10,53 @@ from .. import metrics as M
 from ..model import METRICS, WORKOUT_KINDS
 from .base import (ACC, BG, COOL_WARM, INK, LINE, NIGHT, NLINE, NSUB, PANEL, SUB, Poster, esc, page, ramp, register, svg, tip)
 
-KIND_COLORS = {"walking": "#F4C04E", "running": "#5EA6E8", "hiking": "#FF7A45", "cycling": "#4FB39A", "swimming": "#38C6D9",
-               "strength": "#E77BA0", "cardio": "#F25C54", "mind & body": "#C08BD6", "sports": "#A8D672", "outdoor": "#E8A15B", "other": "#8D99A0"}
+# Warm, luminous, and as far apart in hue as the common kinds need (strength, walking, mind & body, cardio
+# are pink, gold, lavender and sky): colour follows the kind, never its rank, so it's the same in every view.
+KIND_COLORS = {"strength": "#FF6F9C", "walking": "#F7C548", "mind & body": "#B494F5", "cardio": "#5CC6F2",
+               "running": "#FF8A4C", "hiking": "#7CD67E", "cycling": "#3FD1B8", "swimming": "#7FA8FF",
+               "sports": "#C9E36B", "outdoor": "#E8A15B", "other": "#C9CFD2"}
+
+
+def pack(items, xmin, xmax, max_dx=60.0, max_dy=12.0, step=0.7, give_up=False):
+    """Place circles near where they belong without landing on top of each other.
+
+    ``items`` is a list of (x, y, r) wanted positions, biggest first; r is the radius that must not
+    be overlapped. Each circle takes the free spot closest to its own (moving sideways, in time,
+    far more readily than up or down, in time of day). Returns the positions and how many found
+    no free spot within reach (those keep their own position). With ``give_up``, stops at the
+    first such circle (returning None, 1), for callers that will retry with smaller circles."""
+    dxs = np.arange(-max_dx, max_dx + 1e-9, step)
+    dys = np.arange(-max_dy, max_dy + 1e-9, 1.0)
+    C = np.array([(dx, dy) for dx in dxs for dy in dys])
+    C = C[np.argsort(C[:, 0] ** 2 + (3 * C[:, 1]) ** 2, kind="stable")]
+    P = np.empty((0, 3))
+    out, failed = [], 0
+    for x, y, r in items:
+        cand = C + (x, y)
+        cand = cand[(cand[:, 0] - r >= xmin) & (cand[:, 0] + r <= xmax)]
+        near = P[(np.abs(P[:, 0] - x) < max_dx + r + 15) & (np.abs(P[:, 1] - y) < max_dy + r + 15)] if len(P) else P
+        found = None
+        if not len(near):
+            found = cand[0] if len(cand) else None
+        else:
+            lim = (r + near[:, 2] + 0.9) ** 2
+            for a in range(0, len(cand), 256):          # nearest spots first, in small batches
+                c = cand[a:a + 256]
+                d2 = (c[:, None, 0] - near[None, :, 0]) ** 2 + (c[:, None, 1] - near[None, :, 1]) ** 2
+                ok = np.flatnonzero((d2 >= lim[None, :]).all(axis=1))
+                if len(ok):
+                    found = c[ok[0]]
+                    break
+        if found is not None:
+            px, py = found
+        else:
+            if give_up:
+                return None, 1
+            px, py = x, y
+            failed += 1
+        P = np.vstack([P, (px, py, r)])
+        out.append((float(px), float(py)))
+    return out, failed
 
 
 def _dur(m: float) -> str:
@@ -60,8 +105,8 @@ class Workouts(Poster):
         h0 = max(0, math.floor(hours.quantile(0.01)) - 1); h1 = min(24, math.ceil(hours.quantile(0.99)) + 1)
         Y = lambda h: 14 + (h - h0) / max(h1 - h0, 1) * (CH - 40)
         vmax = W[col].quantile(0.98) if W[col].notna().any() else 1
-        R = lambda v: 1.6 + math.sqrt(max(min(v, vmax), 0) / max(vmax, 1e-9)) * 11 if pd.notna(v) else 2.0
-        g = ('<defs><filter id="wglow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="2.2" result="b"/>'
+        R = lambda v: 1.8 + math.sqrt(max(min(v, vmax), 0) / max(vmax, 1e-9)) * 9.5 if pd.notna(v) else 2.0
+        g = ('<defs><filter id="wglow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="2.4" result="b"/>'
              '<feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>')
         for h in range(int(h0), int(h1) + 1, 2):
             g += (f'<line x1="{x0}" x2="{CW}" y1="{Y(h):.1f}" y2="{Y(h):.1f}" stroke="{NLINE}" stroke-width="0.5"/>'
@@ -73,29 +118,49 @@ class Workouts(Poster):
             a, b = max(d, t0), min(pd.Timestamp(y + 1, 1, 1), t1)
             if (b - a).days > 20:
                 g += f'<text x="{X(a + (b - a) / 2):.1f}" y="{CH - 6}" text-anchor="middle" font-size="11" font-weight="700" fill="#EEF0EA">{y}</text>'
-        for k in sorted(W.kind.unique(), key=lambda k: -(W.kind == k).sum()):
-            sub = W[W.kind == k]
-            c = KIND_COLORS.get(k, KIND_COLORS["other"])
-            for _, r in sub.iterrows():
-                h = r.start.hour + r.start.minute / 60
-                info = f"{r.type} · {r.start:%a %-d %b %Y, %-I:%M%p} | {_dur(r.duration_min)}"
-                if pd.notna(r.distance_km):
-                    info += f" · {opts.dist(r.distance_km):.1f} {opts.dist_unit}"
-                if pd.notna(r.kcal):
-                    info += f" | {r.kcal:,.0f} kcal"
-                if pd.notna(r.avg_hr):
-                    info += f" · avg {r.avg_hr:.0f} bpm"
-                g += (f'<circle cx="{X(r.start):.1f}" cy="{Y(h):.1f}" r="{R(r[col]):.1f}" fill="{c}" fill-opacity="0.55" stroke="{c}" stroke-width="0.8" filter="url(#wglow)"'
+        # Stars keep their place where there's room. Where many fall at once they're nudged in time so they
+        # overlap only at the edges (up to about a third), never on top of each other; if a stretch is
+        # busier still, every star shrinks a little, together, so sizes stay comparable.
+        D = W.assign(h=W.start.dt.hour + W.start.dt.minute / 60, r=W[col].map(R)).sort_values("r", ascending=False)
+        want = [(X(r.start), Y(r.h)) for r in D.itertuples()]
+        scale, ov = 1.0, 0.08
+        for ov in (0.08, 0.18, 0.28, 0.36):
+            pos, failed = pack([(x, y, r * (1 - ov)) for (x, y), r in zip(want, D.r)], x0, CW, give_up=True)
+            if not failed:
+                break
+        for sc in (0.92, 0.85, 0.78, 0.7, 0.62):
+            if not failed:
+                break
+            scale = sc
+            pos, failed = pack([(x, y, r * sc * (1 - ov)) for (x, y), r in zip(want, D.r)], x0, CW, give_up=sc > 0.62)
+        D["px"], D["py"], D["r"] = [p[0] for p in pos], [p[1] for p in pos], D.r * scale
+        # common kinds first, so a rare hike or match is drawn on top rather than buried
+        rank = W.kind.value_counts()
+        D = D.assign(n=D.kind.map(rank)).sort_values(["n", "r"], ascending=[False, False])
+        stars = ""
+        for r in D.itertuples():
+            c = KIND_COLORS.get(r.kind, KIND_COLORS["other"])
+            info = f"{r.type} · {r.start:%a %-d %b %Y, %-I:%M%p} | {_dur(r.duration_min)}"
+            if pd.notna(r.distance_km):
+                info += f" · {opts.dist(r.distance_km):.1f} {opts.dist_unit}"
+            if pd.notna(r.kcal):
+                info += f" | {r.kcal:,.0f} kcal"
+            if pd.notna(r.avg_hr):
+                info += f" · avg {r.avg_hr:.0f} bpm"
+            stars += (f'<circle cx="{r.px:.1f}" cy="{r.py:.1f}" r="{r.r:.1f}" fill="{c}" fill-opacity="0.45" stroke="{c}" stroke-opacity="0.95" stroke-width="0.9"'
                       + tip(info, day=r.date) + "/>")
+        g += f'<g filter="url(#wglow)">{stars}</g>'
         sky = svg(CW, CH, g, "Every workout plotted by date and time of day")
         # tally by kind
         T = W.groupby("kind").agg(n=("type", "size"), hours=("duration_min", lambda v: v.sum() / 60)).sort_values("hours", ascending=False)
+        order = list(T.index)
         mx = T.hours.max() or 1
         rows = "".join(f'<div style="display:grid;grid-template-columns:96px 1fr 120px;gap:10px;align-items:center;font-size:10.5px"{tip(f"{k.title()}: {int(r.n)} workouts, {r.hours:,.0f} hours", filt=None, param=f"kind={k}")}>'
                        f'<span style="color:#EEF0EA;font-weight:600">{esc(k.title())}</span><span style="height:8px;border-radius:4px;background:{KIND_COLORS.get(k)};width:{max(r.hours / mx * 100, 1):.1f}%"></span>'
                        f'<span style="color:{NSUB};text-align:right">{int(r.n):,} · {r.hours:,.0f} h</span></div>' for k, r in T.head(8).iterrows())
         # weekly hours strip
         wk = W.set_index("start").groupby([pd.Grouper(freq="W-MON", label="left", closed="left"), "kind"]).duration_min.sum().unstack(fill_value=0) / 60
+        wk = wk[[k for k in order if k in wk]]          # biggest kind at the bottom of every bar
         SW, SH = 736, 90
         g2 = ""
         if len(wk):
@@ -116,6 +181,7 @@ class Workouts(Poster):
                 + f'<div style="display:flex;flex-direction:column;gap:5px">{rows}</div>')
         foot = (f"{len(W):,} workouts from {t0:%b %Y} to {(t1 - pd.Timedelta(days=1)):%b %Y}. Each star is one workout: across is the date, down is the time it started (local time where the export says), "
                 f"and its size is the {'duration' if size == 'duration' else 'active energy' if size == 'kcal' else 'distance'}. "
+                "Where many fall at once, stars are nudged a little in time so they overlap only at the edges, never on top of each other. "
                 "Kinds group similar workout types (for example, all strength and core training). The strip shows hours per week.")
         what = "workouts" if kind == "all" else f"{kind} workouts"
         return [("every-workout", page(opts.kicker(f"{len(W):,} {what} · {W.duration_min.sum() / 60:,.0f} hours"), "Every workout",

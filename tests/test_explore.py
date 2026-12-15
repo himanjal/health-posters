@@ -259,3 +259,28 @@ def test_cli_demo(tmp_path):
     from healthposters.cli import main
     main(["demo", str(tmp_path / "s.zip")])
     assert (tmp_path / "s.zip").stat().st_size > 1_000_000
+
+
+def test_workout_stars_never_sit_on_top_of_each_other(apple):
+    import re
+    from healthposters.posters.activity import pack
+    # the packer: every circle keeps clear of the others, close to where it belongs
+    rng = np.random.default_rng(1)
+    items = [(300 + rng.normal(0, 5), 200 + rng.normal(0, 3), 4.0) for _ in range(40)]
+    pos, failed = pack(items, 0, 736)
+    P = np.array(pos)
+    d = np.hypot(P[:, None, 0] - P[None, :, 0], P[:, None, 1] - P[None, :, 1]) + np.eye(len(P)) * 99
+    assert failed == 0 and d.min() >= 8 and np.abs(P[:, 1] - 200).max() <= 12 + 10
+    # the poster: stars overlap at most by about a third of their width
+    html = Workouts_render(apple)
+    stars = [(float(a), float(b), float(c)) for a, b, c in re.findall(r'<circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)"', html)]
+    assert len(stars) == len(apple.workouts)
+    S = np.array(stars)
+    gap = np.hypot(S[:, None, 0] - S[None, :, 0], S[:, None, 1] - S[None, :, 1]) - 0.62 * (S[:, None, 2] + S[None, :, 2]) + np.eye(len(S)) * 99
+    assert gap.min() > -0.2
+
+
+def Workouts_render(data):
+    from healthposters.posters import Options
+    from healthposters.posters.activity import Workouts
+    return Workouts.render(data, Options(interactive=False))[0][1]
