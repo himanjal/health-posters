@@ -30,7 +30,10 @@ from .geo import country_name, latlon_country
 SPLIT_GAP, SPLIT_DIST = 2 * 3600, 0.3      # seconds, km
 TREK_GAP, TREK_DIST = 36 * 3600, 1.0
 TRANSFER_DIST = 60.0
+TREK_RIDE_DIST, TREK_REST_GAP = 150.0, 48 * 3600   # rides and rest days once a trek is under way
+GAP_KM = 0.25                                       # two points this far apart: the recording was paused
 NIGHT_SHORT, NIGHT_LONG = 2 * 3600, 6 * 3600
+DEADBAND = 2.0                              # metres: smaller wobbles of the smoothed elevation aren't climbing
 JUMP = 25.0                                 # metres of height between two points, beyond the distance walked
 SAME_DIST, SAME_LEN = 0.3, 0.15
 FT = 3.28084
@@ -59,52 +62,78 @@ def _local_offset(data, t_utc: float) -> float:
     return 0.0
 
 
-def _groups(tracks, off=lambda t: 0.0):
+def rec_id(tr) -> str:
+    """A recording's id: its start, in whole seconds since 1970 (a hike's id is its first recording's)."""
+    return str(int(tr.t[0]))
+
+
+def _groups(tracks, off=lambda t: 0.0, forced: dict | None = None):
     """Join recordings into hikes: [([track, ...], [came_by_transfer, ...]), ...]. ``off`` gives the
-    local clock's offset from UTC at a moment, in seconds."""
+    local clock's offset from UTC at a moment, in seconds. ``forced`` maps a recording's id to "join"
+    (join it to the recording before, whatever the rules say) or "split" (start a hike with it)."""
+    forced = forced or {}
     ts = sorted((t for t in tracks if t.kind == "hiking" and t.t is not None and len(t.t) > 20), key=lambda t: t.t[0])
-    out = []
+    out = []                                   # [grp, links, kept]: kept marks joins the person asked for
 
     def far(t1, i, t2, j):
         return float(_hav(t1.lat[i], t1.lon[i], t2.lat[j], t2.lon[j]))
-    for tr in ts:
-        if out:
-            grp, links = out[-1]
+
+    def night(t0, t1):
+        o = off(t0)
+        return t1 - t0 > NIGHT_LONG or (t1 - t0 > NIGHT_SHORT and (t1 + o - 4 * 3600) // 86400 != (t0 + o - 4 * 3600) // 86400)
+    for n, tr in enumerate(ts):
+        want = forced.get(rec_id(tr))
+        if out and want == "join":
+            grp, links, kept = out[-1]
+            grp.append(tr); links.append(far(grp[-2], -1, tr, 0) > TREK_DIST); kept.append(True)
+            continue
+        if out and want != "split":
+            grp, links, kept = out[-1]
             prev = grp[-1]
             gap = tr.t[0] - prev.t[-1]
             dist = far(prev, -1, tr, 0)
             if 0 <= gap <= SPLIT_GAP and dist <= SPLIT_DIST:
-                grp.append(tr); links.append(False)
+                grp.append(tr); links.append(False); kept.append(False)
                 continue
             # a trek moves on: the last day ended away from where the trek began (a loop back to
             # the hotel followed by another hike from it the next day is two day hikes, not a trek)
             moved = far(grp[0], 0, prev, -1) > TREK_DIST
             if 0 <= gap <= TREK_GAP and dist <= TREK_DIST and moved:
-                grp.append(tr); links.append(False)
+                grp.append(tr); links.append(False); kept.append(False)
                 continue
-            # a transfer: after a night, from where that day ended away from where it began, and this
-            # recording also goes from one place to another (day hikes are mostly loops)
-            day_start = next(t for t in grp if t.t[-1] >= prev.t[-1] - 20 * 3600)
-            o = off(prev.t[-1])
-            night = gap > NIGHT_LONG or (gap > NIGHT_SHORT and (tr.t[0] + o - 4 * 3600) // 86400 != (prev.t[-1] + o - 4 * 3600) // 86400)
-            if (night and gap <= TREK_GAP and TREK_DIST < dist <= TRANSFER_DIST and moved
-                    and far(day_start, 0, prev, -1) > TREK_DIST and far(tr, 0, tr, -1) > TREK_DIST):
-                grp.append(tr); links.append(True)
-                continue
-        out.append(([tr], [False]))
+            if night(prev.t[-1], tr.t[0]) and dist > TREK_DIST and moved:
+                one_way = far(tr, 0, tr, -1) > TREK_DIST
+                if _slept_out(grp, links, off):
+                    # an established trek (it has walked on from where it slept) goes on after a longer
+                    # ride or a rest day, and a day that comes back to where it began (a side trip from
+                    # a lodge) as long as the trek carries on from it
+                    nxt = ts[n + 1] if n + 1 < len(ts) else None
+                    goes_on = (nxt is not None and far(tr, -1, nxt, 0) <= TREK_DIST
+                               and night(tr.t[-1], nxt.t[0]) and nxt.t[0] - tr.t[-1] <= TREK_GAP)
+                    if tr.t[0] - prev.t[-1] <= TREK_REST_GAP and dist <= TREK_RIDE_DIST and (one_way or goes_on):
+                        grp.append(tr); links.append(True); kept.append(False)
+                        continue
+                else:
+                    # a transfer: from a day that went from one place to another, to a recording that
+                    # does too (day hikes are mostly loops)
+                    day_start = next(t for t in grp if t.t[-1] >= prev.t[-1] - 20 * 3600)
+                    if gap <= TREK_GAP and dist <= TRANSFER_DIST and far(day_start, 0, prev, -1) > TREK_DIST and one_way:
+                        grp.append(tr); links.append(True); kept.append(False)
+                        continue
+        out.append(([tr], [False], [False]))
     # a transfer only joins a real trek: one with a night out that walked on from where it slept
     # (else a road trip of one-way day hikes would become a trek)
     final = []
-    for grp, links in out:
-        if not any(links) or _slept_out(grp, links, off):
+    for grp, links, kept in out:
+        if not any(lk and not kp for lk, kp in zip(links, kept)) or _slept_out(grp, links, off):
             final.append((grp, links))
             continue
-        final.append(([grp[0]], [False]))       # split at each ride
-        for tr, lk in zip(grp[1:], links[1:]):
-            if lk:
+        final.append(([grp[0]], [False]))       # split at each ride it found itself
+        for tr, lk, kp in zip(grp[1:], links[1:], kept[1:]):
+            if lk and not kp:
                 final.append(([tr], [False]))
             else:
-                final[-1][0].append(tr); final[-1][1].append(False)
+                final[-1][0].append(tr); final[-1][1].append(lk)
     return final
 
 
@@ -167,20 +196,43 @@ def _despike(e, seg_km):
     return pd.Series(e).interpolate(limit_direction="both").to_numpy()
 
 
-def _smooth(e):
+def _smooth(e, d_km, step=5.0, win=60.0):
+    """Elevation smoothed over distance walked (``win`` metres), not over a number of points: points
+    logged while standing still are averaged together instead of adding up their noise."""
     s = pd.Series(e, dtype=float).interpolate(limit_direction="both")
     if s.isna().all():
         return np.zeros(len(e))
-    return s.rolling(31, center=True, min_periods=1).median().rolling(15, center=True, min_periods=1).mean().to_numpy()
+    m = (np.asarray(d_km, dtype=float) - float(d_km[0])) * 1000
+    g = np.floor(m / step).astype(int); nb = int(g.max()) + 1
+    cnt = np.bincount(g, minlength=nb); tot = np.bincount(g, weights=s.to_numpy(), minlength=nb)
+    grid = pd.Series(np.where(cnt > 0, tot / np.maximum(cnt, 1), np.nan)).interpolate(limit_direction="both")
+    k = max(1, int(win / step)) | 1
+    grid = grid.rolling(k, center=True, min_periods=1).median().rolling(k, center=True, min_periods=1).mean()
+    return np.interp(m, (np.arange(nb) + .5) * step, grid.to_numpy())
 
 
-def build(data) -> list[dict]:
-    """Every hike, newest first, each with its points and numbers. Cached on the data."""
+def _deadband(e, width=DEADBAND):
+    """Follow the elevation only once it has moved ``width`` metres: wobbles smaller than that are not
+    climbs. Its ups and downs are what's added up as climbing."""
+    out = np.empty(len(e)); r = float(e[0]) if len(e) else 0.0; h = width / 2
+    for i, x in enumerate(np.asarray(e, dtype=float)):
+        if x > r + h:
+            r = x - h
+        elif x < r - h:
+            r = x + h
+        out[i] = r
+    return out
+
+
+def build(data, forced: dict | None = None) -> list[dict]:
+    """Every hike, newest first, each with its points and numbers. ``forced``: joins and splits the
+    person chose (see ``_groups``). Cached on the data."""
+    key = tuple(sorted((forced or {}).items()))
     cached = data.__dict__.get("_hikes")
-    if cached is not None:
-        return cached
+    if cached is not None and cached[0] == key:
+        return cached[1]
     hikes = []
-    for grp, links in _groups(data.tracks, lambda t: _local_offset(data, t)):
+    for grp, links in _groups(data.tracks, lambda t: _local_offset(data, t), forced):
         lat = np.concatenate([t.lat for t in grp]); lon = np.concatenate([t.lon for t in grp])
         ele = np.concatenate([t.ele if t.ele is not None else np.full(len(t.lat), np.nan) for t in grp])
         tt = np.concatenate([t.t for t in grp])
@@ -194,7 +246,7 @@ def build(data) -> list[dict]:
         if h is None:
             continue
         h.update(id=str(int(tt[0])), off=off, start_local=float(tt[0] + off),
-                 recs=[{"day": int(day[i]), "a": float(t.t[0] + off), "b": float(t.t[-1] + off), "transfer": bool(lk)}
+                 recs=[{"day": int(day[i]), "a": float(t.t[0] + off), "b": float(t.t[-1] + off), "transfer": bool(lk), "id": rec_id(t)}
                        for t, i, lk in zip(grp, first, links)],
                  country=latlon_country(float(lat[0]), float(lon[0])))
         h["date"] = pd.Timestamp(h["start_local"], unit="s").strftime("%Y-%m-%d")
@@ -205,7 +257,7 @@ def build(data) -> list[dict]:
         kind = f"{h['days']}-day trek" if h["days"] > 1 else "Hike"
         h["default_name"] = kind + (f" in {place}" if place else "")
     hikes.sort(key=lambda h: h["start_local"], reverse=True)
-    data.__dict__["_hikes"] = hikes
+    data.__dict__["_hikes"] = (key, hikes)
     return hikes
 
 
@@ -217,19 +269,21 @@ def _measure(lat, lon, ele, tt, hr, day, rec, link=None):
     seg = np.zeros(n)
     seg[1:] = _hav(lat[:-1], lon[:-1], lat[1:], lon[1:])
     tr_km = [float(seg[i]) for i in np.flatnonzero(link)]
+    gap = (seg > GAP_KM) & ~link         # paused: no points for a stretch (drawn dashed)
     seg[1:][seg[1:] > 1.0] = 0           # a GPS jump, not a walk
     seg[link] = 0                        # a ride between two days
     d = np.cumsum(seg)
     # each stretch between transfers is cleaned and smoothed on its own: heights jump across a ride
-    es = np.empty(n)
+    es = np.empty(n); ec = np.empty(n)
     cuts = np.r_[0, np.flatnonzero(link), n]
     for a, b in zip(cuts[:-1], cuts[1:]):
-        es[a:b] = _smooth(_despike(ele[a:b], seg[a:b]))
+        es[a:b] = _smooth(_despike(ele[a:b], seg[a:b]), d[a:b])
+        ec[a:b] = _deadband(es[a:b])
     dt = np.zeros(n); dt[1:] = np.diff(tt)
     same = np.ones(n, dtype=bool); same[0] = False; same[1:] = day[1:] == day[:-1]; same &= ~link
     sp = np.where(dt > 0, seg / np.maximum(dt, 1e-9) * 3600, 0)
     moving = same & (dt > 0) & (dt < 300) & (sp > 0.4)
-    de = np.zeros(n); de[1:] = np.diff(es); de[~same] = 0
+    de = np.zeros(n); de[1:] = np.diff(ec); de[~same] = 0      # climbing counts from the dead-banded line
     # slope over about 30 m either side, so a single noisy point doesn't count as a cliff
     a = np.searchsorted(d, d - .03); b = np.clip(np.searchsorted(d, d + .03), 0, n - 1)
     run = (d[b] - d[a]) * 1000
@@ -254,6 +308,7 @@ def _measure(lat, lon, ele, tt, hr, day, rec, link=None):
     return {"n": n, "lat": lat, "lon": lon, "es": es, "t": tt, "hr": hr, "day": day, "rec": rec, "d": d,
             "days": days, "dist": float(d[-1]), "up": up, "down": down, "mv": mv, "elapsed": float(tt[-1] - tt[0]),
             "top": float(es[hi]), "hi": hi, "dayidx": dayidx, "transfers": [[int(i), km] for i, km in zip(np.flatnonzero(link), tr_km)],
+            "gaps": np.flatnonzero(gap).tolist(), "cu": np.cumsum(np.clip(de, 0, None)), "cd": np.cumsum(np.clip(-de, 0, None)),
             "vam": float(de[climb].sum() / (dt[climb].sum() / 3600)) if dt[climb].sum() > 0 else 0.0,
             "aT": float(dt[asc].sum()), "aUp": float(de[asc & (de > 0)].sum()),
             "dT": float(dt[dsc].sum()), "dDn": float(-de[dsc & (de < 0)].sum()),
@@ -322,17 +377,20 @@ def detail(h, names: dict, max_points: int = 2000) -> dict:
         keep |= {a, b}
     for i, _ in h["transfers"]:
         keep |= {i - 1, i}
+    for i in h["gaps"][:300]:
+        keep |= {i - 1, i}
     keep.add(h["hi"])
     k = np.array(sorted(keep))
     ref = math.cos(math.radians(round(float(np.nanmean(h["lat"])), 1)))
     t_local = h["t"][k] + h["off"]
     pts = np.column_stack([np.round(h["lon"][k] * 111.32 * ref, 5), np.round(h["lat"][k] * 110.57, 5), np.round(h["es"][k], 1),
                            np.round(t_local), np.where(np.isfinite(h["hr"][k]), np.round(h["hr"][k]), -1),
-                           h["day"][k], np.round(h["d"][k], 4)])
+                           h["day"][k], np.round(h["d"][k], 4), np.round(h["cu"][k], 1), np.round(h["cd"][k], 1)])
     out = summary(h, names)
     out["pts"] = pts.tolist()
     out["camps"] = [f"Night {i + 1}" for i in range(h["days"] - 1)]
-    out["recs"] = h["recs"]
     pos = {int(v): j for j, v in enumerate(k)}
     out["transfers"] = [{"i": pos[i], "km": round(km, 2)} for i, km in h["transfers"]]
+    out["gaps"] = [pos[i] for i in h["gaps"][:300]]
+    out["recs"] = [dict(r) for r in h["recs"]]
     return out

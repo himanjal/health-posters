@@ -5,6 +5,7 @@ Routes (registered by ``register``):
 - ``/jobs/<jid>/api/hikes``                   every hike's summary, plus units
 - ``/jobs/<jid>/api/hikes/<hid>``             one hike with its points
 - ``POST /jobs/<jid>/api/hikes/<hid>/name``   rename a hike (and every walk of the same route)
+- ``POST /jobs/<jid>/api/hikes/link``         join a recording to the one before, or split a hike at it
 """
 from __future__ import annotations
 
@@ -31,7 +32,7 @@ def register(app, job_dir, meta, save_meta):
     def api_hikes(jid):
         m, data = data_for(jid)
         names = m.get("hike_names") or {}
-        hs = HK.build(data)
+        hs = HK.build(data, m.get("hike_links"))
         reason = None
         if not hs:
             hiking = [t for t in data.tracks if t.kind == "hiking"]
@@ -44,7 +45,7 @@ def register(app, job_dir, meta, save_meta):
     @app.get("/jobs/<jid>/api/hikes/<hid>")
     def api_hike(jid, hid):
         m, data = data_for(jid)
-        h = next((h for h in HK.build(data) if h["id"] == hid), None)
+        h = next((h for h in HK.build(data, m.get("hike_links")) if h["id"] == hid), None)
         if h is None:
             abort(404)
         return jsonify(HK.detail(h, m.get("hike_names") or {}))
@@ -52,7 +53,7 @@ def register(app, job_dir, meta, save_meta):
     @app.post("/jobs/<jid>/api/hikes/<hid>/name")
     def api_rename(jid, hid):
         m, data = data_for(jid)
-        h = next((h for h in HK.build(data) if h["id"] == hid), None)
+        h = next((h for h in HK.build(data, m.get("hike_links")) if h["id"] == hid), None)
         if h is None:
             abort(404)
         name = ((request.get_json(silent=True) or {}).get("name") or "").strip()[:80]
@@ -63,6 +64,24 @@ def register(app, job_dir, meta, save_meta):
             names.pop(h["route"], None)
         save_meta(jid, hike_names=names)
         return jsonify({"route": h["route"], "name": name or h["default_name"]})
+
+    @app.post("/jobs/<jid>/api/hikes/link")
+    def api_link(jid):
+        """{rec, action}: "join" a recording to the one before it, "split" a hike at it, or "auto"."""
+        m, data = data_for(jid)
+        body = request.get_json(silent=True) or {}
+        rec, action = str(body.get("rec", "")), body.get("action")
+        if action not in ("join", "split", "auto") or not rec.isdigit():
+            abort(400)
+        links = dict(m.get("hike_links") or {})
+        if action == "auto":
+            links.pop(rec, None)
+        else:
+            links[rec] = action
+        save_meta(jid, hike_links=links)
+        hs = HK.build(data, links)
+        h = next((h for h in hs if any(r["id"] == rec for r in h["recs"])), None)
+        return jsonify({"id": h["id"] if h else None})
 
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

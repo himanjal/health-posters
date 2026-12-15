@@ -125,6 +125,73 @@ def test_elevation_glitches_are_smoothed_over(glitch_at):
     assert h["up"] == pytest.approx(350, rel=0.1) and h["down"] < 30
 
 
+def test_noise_and_standing_still_are_not_climbing():
+    rng = np.random.default_rng(3)
+    n = 4 * 3600                                    # four hours, a point a second
+    v = np.full(n, 1.2)
+    for s0 in (2000, 6000, 9000):
+        v[s0:s0 + 900] = 0                          # 15-minute stops
+    km = np.cumsum(v) / 1000
+    true = 800 + 600 * np.sin(np.pi * km / km[-1])
+    drift = np.zeros(n); a = np.exp(-1 / 40)
+    for i in range(1, n):                            # altitude error that wanders for tens of seconds
+        drift[i] = a * drift[i - 1] + rng.normal(0, 4 * np.sqrt(1 - a * a))
+    lat = 46.0 + km / 110.57
+    tr = Track(id="n", start=datetime.fromtimestamp(T0, timezone.utc), kind="hiking", lat=lat, lon=np.full(n, 7.0),
+               ele=true + drift + rng.normal(0, 1, n), t=T0 + np.arange(n, dtype=float), hr=np.full(n, 110.0))
+    h = _hikes([tr])[0]
+    assert h["up"] == pytest.approx(600, rel=0.08) and h["down"] == pytest.approx(600, rel=0.08)
+    assert h["top"] == pytest.approx(1400, abs=10)
+
+
+def test_paused_stretch_is_marked():
+    a = _walk(46.0, 7.0, T0)
+    la, lo, t = _end(a)
+    b = _walk(la, lo + 0.006, t + 400)              # ~460 m on with no points between
+    h = _hikes([_join(a, b)])[0]
+    assert h["gaps"] == [len(a.lat)]
+    d = H.detail(h, {})
+    assert len(d["gaps"]) == 1 and d["pts"][d["gaps"][0]][0] - d["pts"][d["gaps"][0] - 1][0] > .4
+
+
+def _trek_days(n, la=28.0, lo=84.0, t=T0):
+    days = []
+    for k in range(n):
+        leg = _walk(la, lo, t, base=500 + 300 * k)
+        days.append(leg)
+        la, lo, t = _end(leg)
+        t += 14 * 3600
+    return days, (la, lo, t)
+
+
+def test_trek_under_way_goes_on_after_long_ride_and_side_trip():
+    days, (la, lo, t) = _trek_days(3)
+    far_ride = _walk(la + 0.8, lo + 0.5, t)          # a ~100 km bus ride
+    la2, lo2, t2 = _end(far_ride)
+    out = _walk(la2 + 0.1, lo2, t2 + 14 * 3600, n=100)   # another ride, to a side trip out and back
+    back = _walk(float(out.lat[-1]), float(out.lon[-1]), float(out.t[-1]) + 20, n=100, dlo=-0.0003, climb=-300)
+    side = _join(out, back)
+    last = _walk(float(side.lat[-1]), float(side.lon[-1]) + 0.0001, float(side.t[-1]) + 14 * 3600)
+    hs = _hikes(days + [far_ride, side, last])
+    assert len(hs) == 1 and hs[0]["days"] == 6
+    assert len(_hikes(days + [far_ride, side])) == 2         # a loop after a ride, with nothing after it: a day hike
+    # without a night walked on from where it slept, a long ride doesn't join two day hikes
+    assert len(_hikes([days[0], far_ride])) == 2
+
+
+def test_join_and_split_by_hand():
+    a = _walk(46.0, 7.0, T0)
+    b = _walk(46.5, 7.5, T0 + 86400)
+    d = HealthData("apple"); d.tracks = [a, b]
+    assert len(H.build(d)) == 2
+    hs = H.build(d, {H.rec_id(b): "join"})
+    assert len(hs) == 1 and hs[0]["recs"][1]["transfer"] and hs[0]["days"] == 2
+    days, _ = _trek_days(3)
+    d.tracks = days
+    hs = H.build(d, {H.rec_id(days[2]): "split"})
+    assert [h["days"] for h in hs] == [1, 2]
+
+
 def test_far_apart_hikes_and_other_kinds_are_separate():
     a = _walk(46.0, 7.0, T0)
     b = _walk(46.5, 7.5, T0 + 4 * 3600)                  # same day, far away
@@ -143,7 +210,8 @@ def test_numbers():
     assert h["hrAvg"] == pytest.approx(120)
     assert h["vam"] > 0 and h["aUp"] > 0
     d = H.detail(h, {"x": "y"})
-    assert len(d["pts"]) <= 2000 and len(d["pts"][0]) == 7
+    assert len(d["pts"]) <= 2000 and len(d["pts"][0]) == 9
+    assert d["pts"][-1][7] == pytest.approx(h["up"], abs=1)       # running climb, for splits and days
     s = H.summary(h, {h["route"]: "My hill"})
     assert s["name"] == "My hill" and len(s["glyph"]) > 10
 

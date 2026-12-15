@@ -253,6 +253,8 @@ def make_demo(path: str, seed: int = 7) -> str:
                 k = max(range(len(pts)), key=lambda j: pts[j][2])
                 times = times[:k + 1] + [t + timedelta(minutes=20) for t in times[k + 1:]]
                 pts = pts[:k + 1] + [(la, lo, 0.0) for la, lo, _ in pts[k + 1:k + 26]] + pts[k + 26:]
+            if d == date(2024, 1, 12):        # paused for half a kilometre on the last day: no points there
+                pts, times = pts[:100] + pts[117:], times[:100] + times[117:]
             st = times[0]
             prev_end = times[-1]
             km = sum(math.hypot((b[0] - a[0]) * 110.57, (b[1] - a[1]) * 111.32 * math.cos(math.radians(a[0]))) for a, b in zip(pts, pts[1:]))
