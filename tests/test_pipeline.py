@@ -1,0 +1,146 @@
+import os
+import time
+
+import pytest
+
+from healthposters.loaders import detect, load
+from healthposters.posters import Options, catalogue, generate
+from healthposters.render import playwright_ok, write
+
+from .fixtures import apple_zip, garmin_zip
+
+
+@pytest.fixture(scope="module")
+def apple(tmp_path_factory):
+    return apple_zip(str(tmp_path_factory.mktemp("a") / "export.zip"))
+
+
+class _FakeRG:
+    """Stand-in for reverse_geocoder in tests (no network or dataset needed)."""
+    @staticmethod
+    def search(points, mode=1, verbose=False):
+        def cc(lat, lon):
+            return "US" if lon < -60 else ("IT" if lon < 30 else "NP")
+        return [{"cc": cc(a, b)} for a, b in points]
+
+
+@pytest.fixture(autouse=True)
+def fake_geocoder(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "reverse_geocoder", _FakeRG)
+
+
+@pytest.fixture(scope="module")
+def garmin(tmp_path_factory):
+    return garmin_zip(str(tmp_path_factory.mktemp("g") / "garmin.zip"))
+
+
+def test_detect(apple, garmin):
+    assert detect(apple) == "apple"
+    assert detect(garmin) == "garmin"
+
+
+def test_apple_loader(apple):
+    d = load(apple)
+    assert len(d.daily) == 500
+    # steps take the larger of watch/phone, never the sum
+    assert d.daily.steps.max() <= 15000
+    assert d.daily.distance_km.mean() > 1.5           # miles converted to km
+    assert {"rhr", "hrv", "vo2", "flights"} <= set(d.daily.columns)
+    assert len(d.nights) > 300 and d.nights.asleep_h.median() == pytest.approx(7, abs=0.01)
+    assert set(d.places.country) == {"US", "IT", "IN"}
+    assert len(d.tracks) == 8 and all(t.kind == "hiking" for t in d.tracks)
+
+
+def test_garmin_loader(garmin):
+    d = load(garmin)
+    assert len(d.daily) == 420
+    assert d.daily.steps.min() >= 3000
+    assert d.daily.vo2.notna().sum() == 14
+    assert len(d.nights) > 400
+    assert set(d.places.country) == {"US", "IT", "NP"}   # from activity coordinates
+
+
+def test_garmin_without_geocoder(garmin, monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "reverse_geocoder", None)
+    d = load(garmin)
+    assert d.places.empty and any("reverse_geocoder" in n for n in d.notes)
+    # a home country plus a hand-added trip still gives a steps-by-country poster
+    assert generate(d.with_places("US", [("2024-06-01", "2024-06-20", "IT")]), Options(), ["steps_by_country"])
+
+
+@pytest.mark.parametrize("which", ["apple", "garmin"])
+def test_all_core_posters(which, request):
+    d = load(request.getfixturevalue(which))
+    cat = {c["id"]: c for c in catalogue(d)}
+    expected = {"calendar", "wrapped", "resting_hr", "steps_by_country", "chapters"}
+    if which == "apple":
+        expected.add("light_paintings")
+    for pid in expected:
+        assert cat[pid]["available"], (pid, cat[pid]["reason"])
+    pages = generate(d, Options(person="Test"))
+    slugs = [s for s, _ in pages]
+    assert "calendar" in slugs and any(s.startswith("wrapped-") for s in slugs)
+    for _, html in pages:
+        assert html.startswith('<div class="poster"') and "nan" not in html.lower().split("<svg")[0]
+
+
+def test_missing_data_is_skipped(tmp_path):
+    from healthposters.model import HealthData
+    d = HealthData(source="apple")
+    assert generate(d) == []
+    assert all(not c["available"] for c in catalogue(d))
+
+
+def test_places_overrides(apple):
+    d = load(apple).with_places("GB", [("2024-01-01", "2024-01-05", "fr")])
+    c = d.country_by_day()
+    assert c.loc["2024-01-03"] == "FR"
+    assert c.notna().all()
+
+
+def test_chapters_option(apple):
+    d = load(apple)
+    pages = generate(d, Options(chapters=[("Early", "2024-01-01", "2024-06-30"), ("Late", "2024-07-01", "2025-05-14")]), ["chapters"])
+    assert "Early" in pages[0][1] and "Late" in pages[0][1]
+
+
+def test_html_written(apple, tmp_path):
+    pages = generate(load(apple), Options(), ["calendar"])
+    files = write(pages, str(tmp_path), formats=("html",))
+    assert os.path.getsize(files[0]) > 10000
+
+
+@pytest.mark.skipif(not playwright_ok()[0], reason="Playwright not installed")
+def test_pdf_png(apple, tmp_path):
+    pages = generate(load(apple), Options(), ["resting_hr"])
+    files = write(pages, str(tmp_path), formats=("pdf", "png"), dpi=45)
+    assert any(f.endswith(".pdf") for f in files) and any(f.endswith(".png") for f in files)
+
+
+def test_web_app(apple, tmp_path, monkeypatch):
+    monkeypatch.setenv("HEALTHPOSTERS_HOME", str(tmp_path))
+    import importlib
+    import healthposters.web.app as webapp
+    importlib.reload(webapp)
+    app = webapp.create_app()
+    c = app.test_client()
+    assert c.get("/").status_code == 200
+    with open(apple, "rb") as f:
+        r = c.post("/jobs", data={"export": (f, "export.zip"), "person": "Test", "units": "metric"}, content_type="multipart/form-data")
+    assert r.status_code == 302
+    jid = r.headers["Location"].rstrip("/").split("/")[-1]
+    for _ in range(120):
+        s = c.get(f"/jobs/{jid}/status").get_json()
+        if s["status"] in ("ready", "error"):
+            break
+        time.sleep(0.5)
+    assert s["status"] == "ready", s
+    page = c.get(f"/jobs/{jid}")
+    assert page.status_code == 200 and b"calendar" in page.data
+    assert c.get(f"/jobs/{jid}/poster/calendar.html").status_code == 200
+    r = c.post(f"/jobs/{jid}/options", data={"person": "New name", "units": "imperial", "home": "US"})
+    assert r.status_code == 302
+    assert b"New name" in c.get(f"/jobs/{jid}/poster/calendar.html").data
+    assert c.post(f"/jobs/{jid}/delete").status_code == 302

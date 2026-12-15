@@ -1,0 +1,269 @@
+"""Apple Health export loader.
+
+Reads ``export.zip`` (or the unzipped ``apple_health_export`` folder, or a bare
+``export.xml``) in a single streaming pass, so multi-gigabyte exports stay
+within a few hundred MB of memory.
+"""
+from __future__ import annotations
+
+import io
+import os
+import re
+import zipfile
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import numpy as np
+import pandas as pd
+
+from ..geo import tz_country
+from ..model import HealthData, Track
+
+# Apple type -> (daily column, aggregation)
+SUM_TYPES = {
+    "HKQuantityTypeIdentifierStepCount": "steps",
+    "HKQuantityTypeIdentifierDistanceWalkingRunning": "distance_km",
+    "HKQuantityTypeIdentifierFlightsClimbed": "flights",
+    "HKQuantityTypeIdentifierActiveEnergyBurned": "active_kcal",
+}
+MEAN_TYPES = {
+    "HKQuantityTypeIdentifierRestingHeartRate": "rhr",
+    "HKQuantityTypeIdentifierHeartRateVariabilitySDNN": "hrv",
+    "HKQuantityTypeIdentifierVO2Max": "vo2",
+    "HKQuantityTypeIdentifierWalkingSpeed": "walk_speed_kmh",
+    "HKQuantityTypeIdentifierBodyMass": "weight_kg",
+}
+SLEEP = "HKCategoryTypeIdentifierSleepAnalysis"
+UNIT_FIX = {  # convert to canonical units
+    ("distance_km", "mi"): 1.609344, ("distance_km", "m"): 0.001,
+    ("walk_speed_kmh", "mi/hr"): 1.609344, ("walk_speed_kmh", "m/s"): 3.6,
+    ("weight_kg", "lb"): 0.45359237, ("active_kcal", "kJ"): 1 / 4.184,
+}
+KIND = {"Hiking": "hiking", "Walking": "walking", "Running": "running", "Cycling": "cycling"}
+TS = "%Y-%m-%d %H:%M:%S %z"
+
+
+class _Source:
+    """Uniform access to export.xml and the route files, zipped or not."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self.zip = zipfile.ZipFile(path) if zipfile.is_zipfile(path) else None
+        if self.zip:
+            names = self.zip.namelist()
+            self.xml = next((n for n in names if n.lower().endswith("export.xml") and "cda" not in n.lower()), None)
+            self.routes = {os.path.basename(n): n for n in names if n.lower().endswith(".gpx")}
+        else:
+            base = path if os.path.isdir(path) else os.path.dirname(path)
+            self.xml = path if path.lower().endswith(".xml") else os.path.join(base, "export.xml")
+            rd = os.path.join(base, "workout-routes")
+            self.routes = {f: os.path.join(rd, f) for f in os.listdir(rd)} if os.path.isdir(rd) else {}
+        if not self.xml:
+            raise ValueError("No export.xml found: is this an Apple Health export?")
+
+    def open_xml(self):
+        return self.zip.open(self.xml) if self.zip else open(self.xml, "rb")
+
+    def open_route(self, name: str):
+        p = self.routes.get(os.path.basename(name))
+        if p is None:
+            return None
+        return self.zip.open(p) if self.zip else open(p, "rb")
+
+
+def _day(s: str) -> str:
+    return s[:10]
+
+
+def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
+    src = _Source(path)
+    sums = defaultdict(lambda: defaultdict(float))     # (col) -> {(date, source): value}
+    means = defaultdict(lambda: defaultdict(list))     # (col) -> {date: [values]}
+    sleep = []                                         # (start, end, tz)
+    workouts = []                                      # dicts
+    total = src.zip.getinfo(src.xml).file_size if src.zip else os.path.getsize(src.xml)
+    fh = src.open_xml()
+    counter = _CountingReader(fh)
+    n = 0
+    cur_workout = None
+    root = None
+    for event, el in ET.iterparse(counter, events=("start", "end")):
+        tag = el.tag
+        if event == "start":
+            if root is None:
+                root = el
+            if tag == "Workout":
+                cur_workout = {"type": el.get("workoutActivityType", ""), "start": el.get("startDate"),
+                               "end": el.get("endDate"), "routes": [], "dist": el.get("totalDistance"),
+                               "dist_unit": el.get("totalDistanceUnit"), "meta": {}}
+            continue
+        if tag == "Record":
+            t = el.get("type")
+            if t in SUM_TYPES or t in MEAN_TYPES:
+                col = SUM_TYPES.get(t) or MEAN_TYPES[t]
+                try:
+                    v = float(el.get("value"))
+                except (TypeError, ValueError):
+                    v = None
+                if v is not None:
+                    v *= UNIT_FIX.get((col, el.get("unit")), 1.0)
+                    if t in SUM_TYPES:
+                        sums[col][(_day(el.get("startDate")), el.get("sourceName", ""))] += v
+                    else:
+                        means[col][_day(el.get("startDate"))].append(v)
+            elif t == SLEEP and "Asleep" in (el.get("value") or ""):
+                tz = None
+                for m in el.iter("MetadataEntry"):
+                    if m.get("key") == "HKTimeZone":
+                        tz = m.get("value")
+                sleep.append((el.get("startDate"), el.get("endDate"), tz))
+            el.clear()
+        elif tag == "FileReference" and cur_workout is not None:
+            cur_workout["routes"].append(el.get("path", ""))
+        elif tag == "MetadataEntry" and cur_workout is not None:
+            cur_workout["meta"][el.get("key")] = el.get("value")
+        elif tag == "WorkoutStatistics" and cur_workout is not None:
+            if el.get("type", "").endswith("DistanceWalkingRunning") and el.get("sum"):
+                cur_workout["dist"], cur_workout["dist_unit"] = el.get("sum"), el.get("unit")
+        elif tag == "Workout":
+            workouts.append(cur_workout)
+            cur_workout = None
+            el.clear()
+        elif tag in ("ActivitySummary", "Correlation"):
+            el.clear()
+        n += 1
+        if cur_workout is None and tag in ("Record", "Workout") and n % 5000 == 0:
+            root.clear()  # drop finished elements so memory stays flat
+        if n % 200000 == 0:
+            progress("Reading health records", min(0.85, counter.nread / max(total, 1) * 0.85))
+    fh.close()
+
+    data = HealthData(source="apple")
+    # ----- daily -----
+    cols = {}
+    for col, d in sums.items():
+        s = pd.Series(d)
+        s.index = pd.MultiIndex.from_tuples(s.index, names=["date", "src"])
+        # Watch and iPhone both count steps; adding them double-counts, so take the larger.
+        cols[col] = s.groupby(level="date").max()
+    for col, d in means.items():
+        cols[col] = pd.Series({k: float(np.mean(v)) for k, v in d.items()})
+    if cols:
+        daily = pd.DataFrame(cols)
+        daily.index = pd.to_datetime(daily.index)
+        data.daily = daily.sort_index()
+    # ----- nights & places -----
+    progress("Working out sleep and places", 0.88)
+    data.nights, data.places = _nights(sleep)
+    if data.places.empty:
+        data.notes.append("No time zones were saved with sleep, so countries could not be worked out.")
+    # ----- routes -----
+    progress("Reading GPS routes", 0.9)
+    data.tracks = _tracks(src, workouts)
+    if not data.tracks:
+        data.notes.append("No GPS routes found in the export.")
+    progress("Done", 1.0)
+    return data
+
+
+class _CountingReader(io.RawIOBase):
+    def __init__(self, f):
+        self.f, self.nread = f, 0
+
+    def readinto(self, b):
+        chunk = self.f.read(len(b))
+        n = len(chunk)
+        b[:n] = chunk
+        self.nread += n
+        return n
+
+    def readable(self):
+        return True
+
+
+def _nights(sleep):
+    if not sleep:
+        return pd.DataFrame(), pd.DataFrame()
+    rows = []
+    for s, e, tz in sleep:
+        try:
+            st, en = datetime.strptime(s, TS), datetime.strptime(e, TS)
+        except ValueError:
+            continue
+        if tz:
+            try:
+                z = ZoneInfo(tz)
+                st, en = st.astimezone(z), en.astimezone(z)
+            except Exception:
+                tz = None
+        rows.append((st.replace(tzinfo=None), en.replace(tzinfo=None), tz))
+    df = pd.DataFrame(rows, columns=["t0", "t1", "tz"])
+    df["night"] = (df["t0"] - pd.Timedelta(hours=14)).dt.normalize()
+    df["dur"] = (df["t1"] - df["t0"]).dt.total_seconds() / 3600
+    g = df.groupby("night").agg(onset=("t0", "min"), wake=("t1", "max"), asleep_h=("dur", "sum"),
+                                tz=("tz", lambda x: x.dropna().mode().iat[0] if x.notna().any() else None))
+    g = g[(g.asleep_h >= 2) & (g.asleep_h < 15)]
+    g["onset_h"] = (g.onset - g.index).dt.total_seconds() / 3600
+    g["wake_h"] = (g.wake - g.index).dt.total_seconds() / 3600
+    # place of each night -> the day it starts
+    pl = g[g.tz.notna()][["tz"]].copy()
+    pl["country"] = pl.tz.map(tz_country)
+    pl = pl[pl.country.notna()]
+    pl["how"] = "time zone of sleep"
+    return g, pl
+
+
+def _parse_gpx(fh):
+    lat, lon, ele, tim = [], [], [], []
+    for _, el in ET.iterparse(fh, events=("end",)):
+        if el.tag.endswith("trkpt"):
+            lat.append(float(el.get("lat"))); lon.append(float(el.get("lon")))
+            e = t = None
+            for c in el:
+                if c.tag.endswith("ele"):
+                    e = float(c.text)
+                elif c.tag.endswith("time"):
+                    t = c.text
+            ele.append(np.nan if e is None else e); tim.append(t)
+            el.clear()
+    return np.array(lat), np.array(lon), np.array(ele), tim
+
+
+def _tracks(src, workouts):
+    tracks = []
+    used = set()
+    for w in workouts:
+        kind = next((v for k, v in KIND.items() if k in w["type"]), "other")
+        for r in w["routes"]:
+            fh = src.open_route(r)
+            if fh is None:
+                continue
+            used.add(os.path.basename(r))
+            lat, lon, ele, tim = _parse_gpx(fh)
+            fh.close()
+            if len(lat) < 20:
+                continue
+            start = datetime.strptime(w["start"], TS)
+            t = Track(id=os.path.basename(r), start=start, kind=kind, lat=lat, lon=lon, ele=ele)
+            t.distance_km = t.path_km()
+            if np.isfinite(ele).sum() > 10:
+                sm = pd.Series(ele).rolling(15, center=True, min_periods=3).median()
+                t.ascent_m = float(sm.diff().clip(lower=0).sum())
+            tracks.append(t)
+    # routes not linked to a workout (older exports)
+    for name in sorted(set(src.routes) - used):
+        fh = src.open_route(name)
+        lat, lon, ele, tim = _parse_gpx(fh)
+        fh.close()
+        if len(lat) < 20:
+            continue
+        m = re.search(r"(\d{4}-\d{2}-\d{2})", name)
+        start = datetime.fromisoformat(tim[0].replace("Z", "+00:00")) if tim and tim[0] else (
+            datetime.fromisoformat(m.group(1)) if m else datetime(1970, 1, 1))
+        t = Track(id=name, start=start, kind="other", lat=lat, lon=lon, ele=ele)
+        t.distance_km = t.path_km()
+        tracks.append(t)
+    tracks.sort(key=lambda t: pd.Timestamp(t.start).tz_localize(None) if pd.Timestamp(t.start).tzinfo else pd.Timestamp(t.start))
+    return tracks

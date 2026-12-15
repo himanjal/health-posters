@@ -1,0 +1,148 @@
+# Health posters
+
+Turn an **Apple Health** or **Garmin Connect** export into print-ready infographic
+posters (18×24 in, PDF and PNG up to 300 DPI). It runs as a small web app on your
+own computer: drop in your export, preview the posters, download them. Nothing is
+uploaded anywhere.
+
+| Calendar | Year wrapped | Steps by country |
+|---|---|---|
+| ![](docs/example-calendar.png) | ![](docs/example-wrapped-2024.png) | ![](docs/example-steps-by-country.png) |
+
+*(Examples drawn from synthetic sample data.)*
+
+## The posters (v0.1)
+
+| Poster | What it shows | Needs |
+|---|---|---|
+| **Every day, one square** | Calendar of every day shaded by steps; GPS-activity days outlined | 60+ days of steps |
+| **Year wrapped** | One page per year: steps, biggest day, climbing, highest point, countries, distance, calmest month, typical night, and the year as a bar strip | A year with 120+ days of steps |
+| **The resting heartbeat** | Resting heart rate as a seismograph, one row per year | 60+ days of resting HR |
+| **Steps by country** | Bubble chart, area = total steps per country, plus a table of every country | Locations in 2+ countries |
+| **Chapters / years side by side** | Medians of steps, resting HR, HRV, sleep, walking speed, VO2 max, flights and distance across periods you choose (default: your last three years) | Two periods with data |
+| **Light paintings** | Every GPS route traced as a glowing line on black (hikes if you have 12+, otherwise all activities) | 4+ GPS activities |
+
+A poster whose data is missing is skipped, and the app tells you why.
+
+## Install
+
+Python 3.10+.
+
+```bash
+git clone https://github.com/<you>/health-posters.git
+cd health-posters
+pip install -e ".[all]"          # web app + PDF/PNG + Garmin GPS + offline geocoding
+playwright install chromium      # one-time browser download for PDF/PNG
+```
+
+The minimal install (`pip install -e .`) previews posters as HTML. The extras are:
+
+| Extra | Adds |
+|---|---|
+| `render` | PDF and PNG output (Playwright + Chromium) |
+| `garmin` | GPS tracks from Garmin `.fit` files (`fitparse`) |
+| `geo` | Countries from Garmin activity coordinates (`reverse_geocoder`, offline) |
+
+For the nicest type, install the free **DM Sans** font; otherwise a system sans-serif is used.
+
+## Use it
+
+### Web app
+
+```bash
+healthposters serve              # opens http://127.0.0.1:8765
+```
+
+1. Export your data:
+   - **Apple:** iPhone → Health → your picture → *Export All Health Data*. AirDrop or save the `export.zip`.
+   - **Garmin:** account.garmin.com → *Data Management* → *Export Your Data*. Garmin emails a zip link.
+2. Choose the file, or paste its path (faster for multi-GB Apple exports).
+3. Optional: your name, units, a **home country** to fill days with no recorded location, **trips** to add by hand
+   (`2018-12-27, 2019-01-14, IN`), and **chapters** to compare (`Old job, 2021-01-01, 2024-02-29`).
+4. Preview, change options and redraw (no re-reading), then download single posters or everything as a zip.
+
+Exports and posters are kept in `~/.healthposters/jobs` (change with `HEALTHPOSTERS_HOME`) until you delete them on the page.
+
+### Command line
+
+```bash
+healthposters build export.zip -o posters --name Alex --home US \
+  --trip 2019-06-01,2019-06-14,IT \
+  --chapter "Before,2022-01-01,2023-12-31" --chapter "After,2024-01-01,2025-06-30" \
+  --formats html,pdf,png --dpi 300 --combined
+```
+
+### As a library
+
+```python
+from healthposters.loaders import load
+from healthposters.posters import Options, generate
+from healthposters.render import write
+
+data = load("export.zip").with_places(home="US")
+pages = generate(data, Options(person="Alex", units="metric"))
+write(pages, "posters", formats=("pdf", "png"), dpi=300)
+```
+
+## How the numbers are worked out
+
+- **Steps (Apple):** the Watch and iPhone both count steps. Adding them double-counts, so each day uses the larger of the per-device totals.
+- **Locations (Apple):** each night of sleep stores the phone's time zone; the time zone gives the country. A gap between two nights in the same country is filled with that country. Countries that share a time zone with a neighbour (Kosovo uses Serbia's, for example) show as the neighbour; fix those with a hand-added trip.
+- **Locations (Garmin):** Garmin doesn't store a time zone per night, so countries come from where activities started (needs the `geo` extra). Days between activities are filled only when both sides agree.
+- **Home country** fills *every* remaining day without a location, including gaps during trips. Add trips by hand for an accurate picture.
+- **Sleep:** asleep time per night as detected by the watch; nights with under 2 hours are dropped (the watch was probably charging).
+- **Climbing and highest point:** from GPS altitude of recorded activities, smoothed; GPS altitude can be off by a few hundred feet.
+- **Chapters:** medians, so one unusual week doesn't swing a bar. Posters describe differences; none of them claims a cause.
+
+## Data sources: status
+
+- **Apple Health:** tested end to end on a real 2.3 GB export (2,900 days, 180 routes): about 50 s and under 200 MB of memory, streamed in a single pass.
+- **Garmin Connect:** built against Garmin's documented export layout (`UDSFile`, `sleepData`, `summarizedActivities`, `MetricsMaxMetData`, uploaded `.fit` files) and tested on synthetic files only. Field names vary between export versions, so every lookup tries several spellings. If a real export doesn't load, please open an issue with the file *names* (not contents) from your zip.
+
+## Adding a poster
+
+Posters are plugins. Create a module in `healthposters/posters/`, import it in `posters/__init__.py`, and register a class:
+
+```python
+from .base import Poster, Options, page, svg, register
+
+@register
+class MyPoster(Poster):
+    id = "my_poster"
+    title = "My poster"
+    description = "One line for the app."
+
+    @classmethod
+    def available(cls, data):
+        return data.has("hrv", 60), "Needs 60 days of HRV."
+
+    @classmethod
+    def render(cls, data, opts: Options):
+        body = svg(736, 600, "...", "Description for screen readers")
+        return [("my-poster", page("KICKER", "Title", "Subtitle", body, "How it's calculated."))]
+```
+
+Posters read only the canonical `HealthData` model (`healthposters/model.py`): a `daily`
+table (steps, distance, flights, active energy, resting HR, HRV, VO2 max, walking speed,
+weight), `nights` (onset, wake, hours asleep, time zone), `places` (country per day) and
+GPS `tracks`. A new data source means writing one loader that fills that model.
+
+## Tests
+
+```bash
+pip install -e ".[dev,render]"
+pytest
+```
+
+The tests build small synthetic Apple and Garmin exports, load them, draw every poster,
+render a PDF and PNG, and drive the web app from upload to download.
+
+## Privacy
+
+All processing happens locally. The app makes no network requests apart from loading
+the DM Sans web font for previews. Your export and posters stay in `~/.healthposters`
+until you delete them.
+
+## License
+
+MIT
