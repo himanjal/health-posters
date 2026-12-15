@@ -8,6 +8,7 @@ import sys
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="healthposters", description="Infographic posters from Apple Health or Garmin exports.")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("app", help="Run as the desktop app: a small window, and the web app in your browser")
     s = sub.add_parser("serve", help="Run the local web app")
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--host", default="127.0.0.1")
@@ -44,6 +45,9 @@ def main(argv=None):
         diagnose(a.export, a.home, split(a.trip), only=tuple(a.range.split(",")) if a.range else None)
         return
 
+    if a.cmd == "app":
+        from .desktop import main as app
+        return app()
     if a.cmd == "serve":
         from .web.app import main as serve
         serve(a.host, a.port, not a.no_browser)

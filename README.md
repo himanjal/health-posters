@@ -120,6 +120,23 @@ healthposters demo sample-export.zip    # a fictional four-year Apple Health exp
 healthposters serve                         # then upload it, or click "Try it with sample data"
 ```
 
+### Share it with friends (no Python needed)
+
+The app can be packaged as a normal double-click app for Mac (Apple Silicon) and Windows, built by GitHub:
+
+1. Push a version tag, for example `git tag v0.2.0 && git push origin v0.2.0`. The **Build the app** workflow
+   tests, builds `HealthPosters-Mac.zip` and `HealthPosters-Windows.zip`, and publishes them on the repository's
+   Releases page with install steps (`packaging/RELEASE_NOTES.md`). You can also run it by hand from the Actions tab.
+2. Send your friend the release link. They unzip, double-click **Health Posters**, and their browser opens on the
+   drop page. The app isn't signed by Apple or Microsoft, so the first launch shows a one-time warning; the release
+   notes explain how to get past it.
+3. When you publish a newer tag, the app tells them a new version is available and links to it.
+
+The app is the same web app in a small window (`healthposters app` runs it that way from source). PDF and PNG use
+the Chrome or Edge already on the computer. It makes one network request of its own, to GitHub's releases API to
+look for updates (set `HEALTHPOSTERS_NO_UPDATE_CHECK=1` to turn that off); health data never leaves the computer.
+To build locally: `pip install pyinstaller pillow && python packaging/make_icon.py && pyinstaller packaging/healthposters.spec`.
+
 ### Command line
 
 ```bash

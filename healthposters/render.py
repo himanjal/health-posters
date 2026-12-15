@@ -26,6 +26,19 @@ def playwright_ok() -> tuple[bool, str]:
         return False, "Install Playwright for PDF/PNG: pip install playwright && playwright install chromium"
 
 
+def launch(p):
+    """A headless browser: Playwright's own Chromium if installed, otherwise the Chrome or Edge
+    already on this computer (so the packaged app needn't ship a browser)."""
+    errors = []
+    for kw in ({}, {"channel": "chrome"}, {"channel": "msedge"}):
+        try:
+            return p.chromium.launch(**kw)
+        except Exception as e:     # not installed: try the next one
+            errors.append(str(e).splitlines()[0])
+    raise RuntimeError("PDF and PNG need Google Chrome or Microsoft Edge on this computer "
+                       "(or: pip install playwright && playwright install chromium). " + " | ".join(errors))
+
+
 def write(pages: list[tuple[str, str]], out_dir: str, formats=("html", "pdf", "png"), dpi: int = 150,
           progress=lambda msg, frac=None: None) -> list[str]:
     """Write each poster page in the requested formats. ``dpi`` applies to PNG
@@ -47,7 +60,7 @@ def write(pages: list[tuple[str, str]], out_dir: str, formats=("html", "pdf", "p
     from playwright.sync_api import sync_playwright
     scale = dpi * 18 / W  # 18 in wide
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = launch(p)
         pdfpage = browser.new_page()
         pngpage = browser.new_page(viewport={"width": W, "height": H}, device_scale_factor=scale) if "png" in want else None
         for i, (slug, frag) in enumerate(pages):
@@ -75,7 +88,7 @@ def combined_pdf(pages: list[tuple[str, str]], path: str) -> str:
     from playwright.sync_api import sync_playwright
     body = "".join(f'<div style="break-after:page">{frag}</div>' for _, frag in pages)
     with sync_playwright() as p:
-        b = p.chromium.launch(); pg = b.new_page()
+        b = launch(p); pg = b.new_page()
         pg.set_content(standalone(body, "Posters"), wait_until="networkidle")
         pg.pdf(path=path, width=f"{W}px", height=f"{H}px", print_background=True)
         b.close()

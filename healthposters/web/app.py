@@ -172,8 +172,10 @@ def create_app() -> Flask:
                 jobs.append((jid, _meta(jid)))
             except Exception:
                 continue
+        from .. import updates
+        updates.check()
         return render_template_string(INDEX, jobs=jobs, countries=countries, country_name=country_name,
-                                      pw=playwright_ok(), version=__version__)
+                                      pw=playwright_ok(), version=__version__, update=updates.result())
 
     @app.post("/jobs")
     def new_job():
@@ -354,6 +356,7 @@ OPTIONS_FORM = """
 INDEX = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Health posters</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet"><style>""" + BASE_CSS + """</style></head><body><div class="w">
 <h1>Health posters</h1><p class="sub">Turn an Apple Health or Garmin export into print-ready infographic posters. Everything stays on this computer.</p>
+{% if update %}<p class="card" style="padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b>A new version ({{ update.version }}) is available.</b><span class="muted" style="flex:1">You have {{ version }}. Download it, then replace the old app.</span><a class="btn acc" href="{{ update.url }}" target="_blank" rel="noopener">Download</a></p>{% endif %}
 {% if request.args.get('error') %}<p class="warn">{{ request.args.get('error') }}</p>{% endif %}
 {% if not pw[0] %}<p class="warn">Previews work, but PDF and PNG downloads need Playwright: <code>pip install playwright &amp;&amp; playwright install chromium</code></p>{% endif %}
 <form class="card two" method="post" action="/jobs" enctype="multipart/form-data" novalidate>
