@@ -51,6 +51,10 @@ def test_apple_loader(apple):
     assert {"rhr", "hrv", "vo2", "flights"} <= set(d.daily.columns)
     assert len(d.nights) > 300 and d.nights.asleep_h.median() == pytest.approx(7, abs=0.01)
     assert set(d.places.country) == {"US", "IT", "IN"}
+    # nights logged only as time in bed still count, and still place the day
+    inbed = d.nights[d.nights["measure"] == "in bed"]
+    assert len(inbed) == 14 and inbed.asleep_h.median() == pytest.approx(8, abs=0.01)
+    assert (d.places.loc[inbed.index, "tz"] == "America/Chicago").all()
     assert len(d.tracks) == 8 and all(t.kind == "hiking" for t in d.tracks)
     assert d.hr_profile.shape[1] == 12 and len(d.hr_profile) >= 500   # one reading every 2 hours
 

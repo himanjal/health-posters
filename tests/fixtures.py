@@ -41,7 +41,10 @@ def apple_zip(path, days=500, seed=1):
         for hh in range(0, 24, 2):
             recs.append(f'<Record type="HKQuantityTypeIdentifierHeartRate" sourceName="w" unit="count/min" startDate="{ds} {hh:02d}:10:00 -0500" endDate="{ds} {hh:02d}:10:00 -0500" value="{60 + 25*math.sin((hh-4)/24*2*math.pi) + rnd.uniform(-5,5):.0f}"/>')
         tz, off = tzs[(i // 60) % 3]
-        if i % 3 != 2:  # some nights missing (watch charging)
+        if 100 <= i < 114:  # a trip logged only as time in bed (iPhone Bedtime), in another time zone
+            recs.append(f'<Record type="HKCategoryTypeIdentifierSleepAnalysis" sourceName="Test’s iPhone" startDate="{ds} 23:00:00 -0500" endDate="{(d + timedelta(days=1)).isoformat()} 07:00:00 -0500" value="HKCategoryValueSleepAnalysisInBed">'
+                        f'<MetadataEntry key="HKTimeZone" value="America/Chicago"/></Record>')
+        elif i % 3 != 2:  # some nights missing (watch charging)
             recs.append(f'<Record type="HKCategoryTypeIdentifierSleepAnalysis" sourceName="w" startDate="{ds} 23:30:00 -0500" endDate="{(d + timedelta(days=1)).isoformat()} 06:30:00 -0500" value="HKCategoryValueSleepAnalysisAsleepCore">'
                         f'<MetadataEntry key="HKTimeZone" value="{tz}"/></Record>')
     workouts = []

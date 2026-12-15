@@ -134,12 +134,14 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
                     hr_off[od][o / 60] += 1
                 except (TypeError, ValueError, IndexError):
                     pass
-            elif t == SLEEP and "Asleep" in (el.get("value") or ""):
+            elif t == SLEEP:
+                val = el.get("value") or ""
+                kind = "asleep" if "Asleep" in val else ("inbed" if "InBed" in val else "awake")
                 tz = None
                 for m in el.iter("MetadataEntry"):
                     if m.get("key") == "HKTimeZone":
                         tz = m.get("value")
-                sleep.append((el.get("startDate"), el.get("endDate"), tz))
+                sleep.append((el.get("startDate"), el.get("endDate"), tz, kind))
             if t != SLEEP and len(el):
                 # some apps and newer iOS versions stamp other records with a time zone too
                 for m in el.iter("MetadataEntry"):
@@ -193,6 +195,10 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     # ----- nights & places -----
     progress("Working out sleep and places", 0.88)
     data.nights, data.places = _nights(sleep)
+    if not data.nights.empty and "measure" in data.nights and (data.nights["measure"] == "in bed").any():
+        n_ib = int((data.nights["measure"] == "in bed").sum())
+        data.notes.append(f"{n_ib} nights had only time in bed (iPhone Bedtime or an older watch), not detected sleep; "
+                          "they count as nights, and their hours are time in bed, which runs a little longer than sleep.")
     if data.places.empty:
         data.notes.append("No time zones were saved with sleep, so countries could not be worked out.")
     # ----- routes -----
@@ -262,11 +268,30 @@ def _coverage_notes(data):
     return notes
 
 
+def _union_hours(starts, ends) -> float:
+    """Total length of overlapping intervals (Watch and iPhone often both log a night)."""
+    iv = sorted(zip(starts, ends))
+    total, cur_s, cur_e = 0.0, None, None
+    for s, e in iv:
+        if cur_e is None or s > cur_e:
+            if cur_e is not None:
+                total += (cur_e - cur_s).total_seconds()
+            cur_s, cur_e = s, e
+        else:
+            cur_e = max(cur_e, e)
+    if cur_e is not None:
+        total += (cur_e - cur_s).total_seconds()
+    return total / 3600
+
+
 def _nights(sleep):
+    """Nights from sleep records. Uses detected sleep ("Asleep") where it exists and
+    falls back to time in bed (iPhone Bedtime, older watches) for nights without it.
+    Every sleep record's time zone, in bed or asleep, places that night."""
     if not sleep:
         return pd.DataFrame(), pd.DataFrame()
     rows = []
-    for s, e, tz in sleep:
+    for s, e, tz, kind in sleep:
         try:
             st, en = datetime.strptime(s, TS), datetime.strptime(e, TS)
         except ValueError:
@@ -277,20 +302,32 @@ def _nights(sleep):
                 st, en = st.astimezone(z), en.astimezone(z)
             except Exception:
                 tz = None
-        rows.append((st.replace(tzinfo=None), en.replace(tzinfo=None), tz))
-    df = pd.DataFrame(rows, columns=["t0", "t1", "tz"])
+        rows.append((st.replace(tzinfo=None), en.replace(tzinfo=None), tz, kind))
+    df = pd.DataFrame(rows, columns=["t0", "t1", "tz", "kind"])
+    df = df[df["t1"] > df["t0"]]
     df["night"] = (df["t0"] - pd.Timedelta(hours=14)).dt.normalize()
-    df["dur"] = (df["t1"] - df["t0"]).dt.total_seconds() / 3600
-    g = df.groupby("night").agg(onset=("t0", "min"), wake=("t1", "max"), asleep_h=("dur", "sum"),
-                                tz=("tz", lambda x: x.dropna().mode().iat[0] if x.notna().any() else None))
-    g = g[(g.asleep_h >= 2) & (g.asleep_h < 15)]
-    g["onset_h"] = (g.onset - g.index).dt.total_seconds() / 3600
-    g["wake_h"] = (g.wake - g.index).dt.total_seconds() / 3600
-    # place of each night -> the day it starts
-    pl = g[g.tz.notna()][["tz"]].copy()
+    out = []
+    for night, grp in df.groupby("night"):
+        tzs = grp["tz"].dropna()
+        tz = tzs.mode().iat[0] if len(tzs) else None
+        use = grp[grp["kind"] == "asleep"]
+        measure = "asleep"
+        if use.empty:
+            use, measure = grp[grp["kind"] == "inbed"], "in bed"
+        if use.empty:
+            out.append({"night": night, "tz": tz, "asleep_h": np.nan})
+            continue
+        out.append({"night": night, "onset": use["t0"].min(), "wake": use["t1"].max(), "tz": tz, "measure": measure,
+                    "asleep_h": _union_hours(use["t0"], use["t1"])})
+    allg = pd.DataFrame(out).set_index("night").sort_index()
+    # place of each night -> the day it starts (any sleep record with a time zone counts)
+    pl = allg[allg.tz.notna()][["tz"]].copy()
     pl["country"] = pl.tz.map(tz_country)
     pl = pl[pl.country.notna()]
     pl["how"] = "time zone of sleep"
+    g = allg[(allg.asleep_h >= 2) & (allg.asleep_h < 15)].copy()
+    g["onset_h"] = (g.onset - g.index).dt.total_seconds() / 3600
+    g["wake_h"] = (g.wake - g.index).dt.total_seconds() / 3600
     return g, pl
 
 
