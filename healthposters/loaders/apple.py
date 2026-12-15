@@ -87,6 +87,7 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     hr_sum = defaultdict(float); hr_n = defaultdict(int)  # (utc ordinal, half-hour) -> sum, count
     hr_off = defaultdict(lambda: defaultdict(int))       # utc ordinal -> {offset hours: count}
     ordc = {}
+    other_tz = defaultdict(lambda: defaultdict(int))     # date -> {tz: count} from non-sleep records
     total = src.zip.getinfo(src.xml).file_size if src.zip else os.path.getsize(src.xml)
     fh = src.open_xml()
     counter = _CountingReader(fh)
@@ -139,6 +140,11 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
                     if m.get("key") == "HKTimeZone":
                         tz = m.get("value")
                 sleep.append((el.get("startDate"), el.get("endDate"), tz))
+            if t != SLEEP and len(el):
+                # some apps and newer iOS versions stamp other records with a time zone too
+                for m in el.iter("MetadataEntry"):
+                    if m.get("key") == "HKTimeZone":
+                        other_tz[_day(el.get("startDate", ""))][m.get("value")] += 1
             el.clear()
         elif tag == "FileReference" and cur_workout is not None:
             cur_workout["routes"].append(el.get("path", ""))
@@ -148,6 +154,8 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
             if el.get("type", "").endswith("DistanceWalkingRunning") and el.get("sum"):
                 cur_workout["dist"], cur_workout["dist_unit"] = el.get("sum"), el.get("unit")
         elif tag == "Workout":
+            if cur_workout["meta"].get("HKTimeZone"):
+                other_tz[_day(cur_workout["start"] or "")][cur_workout["meta"]["HKTimeZone"]] += 5
             workouts.append(cur_workout)
             cur_workout = None
             el.clear()
@@ -192,6 +200,8 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     data.tracks = _tracks(src, workouts)
     if not data.tracks:
         data.notes.append("No GPS routes found in the export.")
+    data.places = _more_places(data.places, other_tz, data.tracks)
+    data.notes += _coverage_notes(data)
     progress("Done", 1.0)
     return data
 
@@ -209,6 +219,46 @@ class _CountingReader(io.RawIOBase):
 
     def readable(self):
         return True
+
+
+def _more_places(places, other_tz, tracks):
+    """Add days placed by time zones on other records, then by GPS route start points.
+    Sleep time zones win; GPS fills only days with nothing else."""
+    from ..geo import have_geocoder, latlon_countries
+    pl = places.copy() if not places.empty else pd.DataFrame(columns=["tz", "country", "how"])
+    for day, c in other_tz.items():
+        d = pd.Timestamp(day)
+        if d in pl.index:
+            continue
+        tz = max(c, key=c.get)
+        cc = tz_country(tz)
+        if cc:
+            pl.loc[d, ["tz", "country", "how"]] = [tz, cc, "time zone of a record"]
+    if tracks and have_geocoder():
+        todo = [t for t in tracks if t.date not in pl.index]
+        ccs = latlon_countries([(float(t.lat[0]), float(t.lon[0])) for t in todo])
+        for t, cc in zip(todo, ccs):
+            if cc and t.date not in pl.index:
+                pl.loc[t.date, ["tz", "country", "how"]] = [None, cc, "GPS route"]
+    return pl.sort_index()
+
+
+def _coverage_notes(data):
+    if data.daily.empty:
+        return []
+    how = data.places["how"].value_counts() if not data.places.empty else pd.Series(dtype=int)
+    known = data.country_by_day().notna()
+    by_year = known.groupby(known.index.year).mean()
+    parts = ", ".join(f"{y}: {v:.0%}" for y, v in by_year.items())
+    notes = [f"Location known for {known.mean():.0%} of days ({parts}). Sources: "
+             + ", ".join(f"{n} days from {k}" for k, n in how.items()) + "."]
+    from ..geo import have_geocoder
+    if data.tracks and not have_geocoder():
+        notes.append("GPS routes weren't used for locations: install the optional reverse_geocoder package (pip install 'healthposters[geo]').")
+    if known.mean() < 0.7:
+        notes.append("Apple Health only records where you were through the time zone of nights the watch tracked sleep, and GPS workouts. "
+                     "Days with neither show as “Not recorded”: set a home country and add trips to fill them.")
+    return notes
 
 
 def _nights(sleep):

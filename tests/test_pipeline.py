@@ -173,3 +173,13 @@ def test_old_pickles_still_load():
     del d.__dict__["hr_profile"], d.__dict__["hr_offset"]      # what an older version saved
     d2 = pickle.loads(pickle.dumps(d))
     assert d2.hr_profile.empty and generate(d2) == []
+
+
+def test_apple_gps_routes_add_places(tmp_path):
+    from .fixtures import apple_zip
+    d = load(apple_zip(str(tmp_path / "e.zip"), days=60))
+    gps = d.places[d.places["how"] == "GPS route"]
+    # routes after the last tracked night become places, via the (fake) geocoder
+    assert len(gps) == 6 and set(gps.country) == {"US", "IT"}
+    assert not set(gps.index) & set(d.nights.index)
+    assert any("Location known for" in n for n in d.notes)
