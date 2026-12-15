@@ -75,3 +75,8 @@ th:first-child,td:first-child{text-align:left}tr.on td{background:#ddd5c6}
 .k-dash{width:22px;border-top:1.5px dashed var(--ink)}
 .mini{border:1px solid var(--line);background:none;border-radius:12px;padding:1px 9px;font-size:12px;color:var(--sub);cursor:pointer;margin:2px 0}
 .mini:hover,.rename:hover{color:var(--ink);border-color:var(--ink)}
+.mapwrap{overflow:hidden;border-radius:8px}
+.mapwrap svg{overflow:hidden}
+.cur{pointer-events:none}
+.maptip{position:absolute;display:none;pointer-events:none;background:#fbf9f4;border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-size:12px;color:var(--sub);box-shadow:0 2px 8px rgba(0,0,0,.08);max-width:260px;z-index:2}
+.maptip b{display:block;color:var(--ink);font-weight:500;font-size:12.5px}

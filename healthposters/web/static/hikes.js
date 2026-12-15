@@ -93,7 +93,8 @@ function drawMap(svg, hs, o = {}) {
   const X = x => W / 2 + (x - v.cx) * sc, Y = y => Hh / 2 - (y - v.cy) * sc;
   let g = ""; const placed = [];
   const lbl = (x, y, t, side) => { const w = t.length * 6.2; for (const [dx, dy] of [[0, side > 0 ? 19 : -11], [0, side > 0 ? -11 : 19], [w / 2 + 9, 4], [-w / 2 - 9, 4]]) { const bx = [x + dx - w / 2, y + dy - 11, x + dx + w / 2, y + dy + 3]; if (!placed.some(q => bx[0] < q[2] && bx[2] > q[0] && bx[1] < q[3] && bx[3] > q[1])) { placed.push(bx); return halo(x + dx, y + dy, t) } } return "" };
-  const tip = t => `<title>${esc(t)}</title>`;
+  const marks = [];                          // hover details for each mark: our own tooltip (a <title> is slow, and the cursor dot covers the mark)
+  const tip = (t, x, y, sub = "") => { marks.push({x, y, t, sub}); return "" };
   hs.forEach((h, j) => {
     const P = h.P, col = o.colors ? o.colors[j] : INK;
     let d = "", dash = "";
@@ -103,14 +104,15 @@ function drawMap(svg, hs, o = {}) {
     if (dash) g += `<path d="${dash}" stroke="${col}" stroke-width="1.2" stroke-dasharray="3 4" fill="none"/>`;
     if (o.marks) {
       const at = i => [X(P[i].x), Y(P[i].y)];
-      h.transfers.forEach(t => { const [x0, y0] = at(t.i - 1), [x1, y1] = at(t.i); g += `<path d="M${x0} ${y0}L${x1} ${y1}" stroke="transparent" stroke-width="12">${tip("Transfer · " + dist(t.km))}</path>` });
-      h.gaps.forEach(i => { if (P[i].tr != null) return; const [x0, y0] = at(i - 1), [x1, y1] = at(i); g += `<path d="M${x0} ${y0}L${x1} ${y1}" stroke="transparent" stroke-width="12">${tip(`Paused for ${dist(Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y))}: no points recorded`)}</path>` });
-      h.joins.forEach(i => { const [x, y] = at(i); g += `<rect x="${x - 3.5}" y="${y - 3.5}" width="7" height="7" transform="rotate(45 ${x} ${y})" fill="#e9e3d7" stroke="${INK}" stroke-width="1.3">${tip("Recordings joined")}</rect>` });
-      { const [x, y] = at(0); g += `<circle cx="${x}" cy="${y}" r="5.5" fill="${ACC}">${tip("Start")}</circle>` + lbl(x, y, "Start", 1) }
-      if (Math.hypot(P[0].x - P.at(-1).x, P[0].y - P.at(-1).y) > .15) { const [x, y] = at(P.length - 1); g += `<rect x="${x - 4}" y="${y - 4}" width="8" height="8" fill="${INK}">${tip("Finish")}</rect>` + lbl(x, y, "Finish", 1) }
-      { const [x, y] = at(h.hi); g += `<path d="M${x - 5} ${y + 4}L${x} ${y - 5}L${x + 5} ${y + 4}Z" fill="${INK}" stroke="#f3efe6" stroke-width="1">${tip("Top · " + elev(h.top))}</path>` + lbl(x, y - 3, "Top " + elev(h.top), -1) }
+      h.transfers.forEach(t => { const [x0, y0] = at(t.i - 1), [x1, y1] = at(t.i); g += `<path d="M${x0} ${y0}L${x1} ${y1}" stroke="transparent" stroke-width="12">${tip("Transfer", (x0 + x1) / 2, (y0 + y1) / 2, `A ride of ${dist(t.km)} before day ${P[t.i].day + 1}`)}</path>` });
+      h.gaps.forEach(i => { if (P[i].tr != null) return; const [x0, y0] = at(i - 1), [x1, y1] = at(i); g += `<path d="M${x0} ${y0}L${x1} ${y1}" stroke="transparent" stroke-width="12">${tip("Paused", (x0 + x1) / 2, (y0 + y1) / 2, `No points for ${dist(Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y))}, ${clock(P[i - 1].t)} to ${clock(P[i].t)}`)}</path>` });
+      h.joins.forEach(i => { const [x, y] = at(i); g += `<rect x="${x - 3.5}" y="${y - 3.5}" width="7" height="7" transform="rotate(45 ${x} ${y})" fill="#e9e3d7" stroke="${INK}" stroke-width="1.3">${tip("Recordings joined", x, y, `One stopped at ${clock(P[i - 1].t)}, the next began at ${clock(P[i].t)}`)}</rect>` });
+      { const [x, y] = at(0); g += `<circle cx="${x}" cy="${y}" r="5.5" fill="${ACC}">${tip("Start", x, y, `${clock(P[0].t)} · ${elev(h.es[0])}`)}</circle>` + lbl(x, y, "Start", 1) }
+      if (Math.hypot(P[0].x - P.at(-1).x, P[0].y - P.at(-1).y) > .15) { const [x, y] = at(P.length - 1); g += `<rect x="${x - 4}" y="${y - 4}" width="8" height="8" fill="${INK}">${tip("Finish", x, y, `${clock(P.at(-1).t)} · ${elev(h.es.at(-1))}`)}</rect>` + lbl(x, y, "Finish", 1) }
+      { const [x, y] = at(h.hi); g += `<path d="M${x - 5} ${y + 4}L${x} ${y - 5}L${x + 5} ${y + 4}Z" fill="${INK}" stroke="#f3efe6" stroke-width="1">${tip("Top · " + elev(h.top), x, y, `${h.multi ? "Day " + (P[h.hi].day + 1) + ", " : ""}${clock(P[h.hi].t)}`)}</path>` + lbl(x, y - 3, "Top " + elev(h.top), -1) }
       // nights: numbered, no text on the map (the day-by-day table has them); hover for the height
-      h.dayIdx.slice(0, -1).forEach(([, e], k) => { const [x, y] = at(e); g += `<g>${tip(`${h.camps[k] || "Night " + (k + 1)} · ${elev(h.es[e])}`)}<circle cx="${x}" cy="${y}" r="7.5" fill="${INK}" stroke="#f3efe6" stroke-width="1.5"/><text x="${x}" y="${y + 3.4}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#f3efe6">${k + 1}</text></g>` });
+      h.dayIdx.slice(0, -1).forEach(([, e], k) => { const [x, y] = at(e); const nx = P[e + 1];
+        g += `<g>${tip(`${h.camps[k] || "Night " + (k + 1)} · ${elev(h.es[e])}`, x, y, `Day ${k + 1} ended ${clock(P[e].t)}${nx ? `, day ${k + 2} began ${clock(nx.t)}` : ""} · ${dist(P[e].d)} in`)}<circle cx="${x}" cy="${y}" r="7.5" fill="${INK}" stroke="#f3efe6" stroke-width="1.5"/><text x="${x}" y="${y + 3.4}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#f3efe6">${k + 1}</text></g>` });
     }
   });
   if (!o.small) { let n = .01; for (const c of [.01, .02, .05, .1, .2, .5, 1, 2, 5, 10, 20, 50]) if (c * DU() * sc < W * .2) n = c; const w = n * DU() * sc; g += `<g transform="translate(${W - w - 6},${Hh - 8})"><path d="M0 0H${w}" stroke="${INK}"/><path d="M0 -3V3M${w} -3V3" stroke="${INK}"/>${T(w / 2, -6, n + " " + DL(), "middle")}</g>` }
@@ -118,21 +120,32 @@ function drawMap(svg, hs, o = {}) {
   for (let k = live.length - 1; k >= 0; k--) if (live[k].svg === svg) live.splice(k, 1);
   live.push({kind: "map", svg, hs, X, Y});
   const pt = e => { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * Hh / r.height] };
-  svg.onpointermove = e => { if (svg._drag) return; const [mx, my] = pt(e); let best = null, bd = 700;
+  const wrap = svg.parentElement && svg.parentElement.classList.contains("mapwrap") ? svg.parentElement : null;
+  let tipEl = wrap && wrap.querySelector(".maptip"); if (wrap && !tipEl) { tipEl = document.createElement("div"); tipEl.className = "maptip"; wrap.appendChild(tipEl) }
+  const showTip = (mx, my) => { if (!tipEl) return false; let m = null, md = 196; for (const q of marks) { const dd = (q.x - mx) ** 2 + (q.y - my) ** 2; if (dd < md) { md = dd; m = q } }
+    if (!m) { tipEl.style.display = "none"; return false }
+    const r = svg.getBoundingClientRect(), k = r.width / W; tipEl.innerHTML = `<b>${esc(m.t)}</b>${m.sub ? `<span>${esc(m.sub)}</span>` : ""}`; tipEl.style.display = "block";
+    tipEl.style.left = Math.min(m.x * k + 12, r.width - tipEl.offsetWidth - 4) + "px"; tipEl.style.top = Math.max(0, m.y * k - tipEl.offsetHeight - 10) + "px"; return true };
+  svg.onpointermove = e => { if (svg._drag) return; const [mx, my] = pt(e); if (showTip(mx, my)) { setCur(null); return } let best = null, bd = 700;
     hs.forEach(h => { for (let i = 0; i < h.P.length; i += 2) { const dx = X(h.P[i].x) - mx, dy = Y(h.P[i].y) - my, dd = dx * dx + dy * dy; if (dd < bd) { bd = dd; best = {h, i} } } });
     setCur(best ? best.h.P[best.i].d : null) };
-  svg.onpointerleave = () => { if (!svg._drag) setCur(null) };
+  svg.onpointerleave = () => { if (!svg._drag) setCur(null); if (tipEl) tipEl.style.display = "none" };
   if (!o.zoomable) return;
   // zoom: the buttons, double-click, pinch or ⌘/Ctrl + scroll; drag to move once zoomed in
+  const keep = vw => {   // some of the route always stays in the box: pull the view back to the nearest point if it all left
+    const s1 = sc0 * vw.k, hx = W / 2 / s1 * .8, hy = Hh / 2 / s1 * .8; let best = null, bd = Infinity;
+    for (let i = 0; i < all.length; i += 3) { const p = all[i], dx = Math.max(0, Math.abs(p.x - vw.cx) - hx), dy = Math.max(0, Math.abs(p.y - vw.cy) - hy), dd = dx * dx + dy * dy; if (dd < bd) { bd = dd; best = p } if (!dd) return vw }
+    if (!best) return vw;
+    return {...vw, cx: Math.max(best.x - hx, Math.min(best.x + hx, vw.cx)), cy: Math.max(best.y - hy, Math.min(best.y + hy, vw.cy))} };
   const redraw = () => { if (svg._raf) return; svg._raf = requestAnimationFrame(() => { svg._raf = 0; drawMap(svg, hs, {...o, zoom: true}); setCur(S.cur) }) };
   svg._zoom = (f, px = W / 2, py = Hh / 2) => { const cur = svg._view || fit, s1 = sc0 * cur.k, x = cur.cx + (px - W / 2) / s1, y = cur.cy - (py - Hh / 2) / s1;
     const k = Math.max(1, Math.min(200, cur.k * f)), s2 = sc0 * k;
-    svg._view = k === 1 ? null : {k, cx: x - (px - W / 2) / s2, cy: y + (py - Hh / 2) / s2}; redraw() };
+    svg._view = k === 1 ? null : keep({k, cx: x - (px - W / 2) / s2, cy: y + (py - Hh / 2) / s2}); redraw() };
   svg._fit = () => { svg._view = null; redraw() };
   svg.onwheel = e => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); const [px, py] = pt(e); svg._zoom(Math.exp(-e.deltaY * .01), px, py) };
   svg.ondblclick = e => { e.preventDefault(); const [px, py] = pt(e); svg._zoom(2, px, py) };
   svg.onpointerdown = e => { if (!svg._view) return; svg._drag = {p: pt(e), v: {...svg._view}}; svg.setPointerCapture(e.pointerId); svg.style.cursor = "grabbing" };
-  svg.addEventListener("pointermove", e => { const dg = svg._drag; if (!dg) return; const [mx, my] = pt(e), s1 = sc0 * dg.v.k; svg._view = {...dg.v, cx: dg.v.cx - (mx - dg.p[0]) / s1, cy: dg.v.cy + (my - dg.p[1]) / s1}; redraw() });
+  svg.addEventListener("pointermove", e => { const dg = svg._drag; if (!dg) return; const [mx, my] = pt(e), s1 = sc0 * dg.v.k; svg._view = keep({...dg.v, cx: dg.v.cx - (mx - dg.p[0]) / s1, cy: dg.v.cy + (my - dg.p[1]) / s1}); redraw() });
   svg.onpointerup = svg.onpointercancel = () => { svg._drag = null; svg.style.cursor = "" };
   svg.style.cursor = svg._view ? "grab" : "";
 }
@@ -218,7 +231,7 @@ function oneView(h) {
       <p class="note">${recNote(h)} Days run 4am to 8pm.</p>
       <p class="note">Wrongly joined? Split it before ${h.recs.slice(1).map(r => `<button class="mini" data-split="${r.id}">day ${r.day + 1}${h.recs.filter(x => x.day === r.day).length > 1 ? `, ${clock(r.a)}` : ""}</button>`).join(" ")}</p></div>` }
   return `<div class="grid two"><div class="card">${mapCard("m1", h)}</div>
-    <div class="card" style="display:flex;flex-direction:column;gap:16px"><div class="figs">${fig(dist(h.dist), h.multi ? h.days + " days" : "distance")}${fig(elev(h.up), "climbed")}${fig(dur(h.mv), "moving" + (h.multi ? "" : " · " + dur(h.elapsed) + " in all"))}${fig(elev(h.top), "top")}
+    <div class="card" style="display:flex;flex-direction:column;gap:16px"><div class="figs">${fig(dist(h.dist), h.multi ? h.days + " days" : "distance")}${fig(elev(h.up), "climbed · " + ({watch: "by your watch", mixed: "partly by your watch", gps: "from GPS altitude"}[h.climb_from] || "from GPS altitude"))}${fig(dur(h.mv), "moving" + (h.multi ? "" : " · " + dur(h.elapsed) + " in all"))}${fig(elev(h.top), "top")}
       ${fig(h.vam ? rate(h.vam, 3600) : "–", "climbing rate")}${fig(h.hrAvg ? Math.round(h.hrAvg) + " bpm" : "–", "average heart rate")}</div>
       <div class="read"></div><div><h2 style="margin:0 0 4px">Heart rate</h2>${zone}</div></div></div>
   <div class="card" style="margin-top:16px"><svg id="p1" role="img" aria-label="Elevation profile"></svg></div>

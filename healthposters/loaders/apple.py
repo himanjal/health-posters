@@ -589,6 +589,14 @@ def _parse_gpx(fh):
     return np.array(lat), np.array(lon), np.array(ele), tim
 
 
+def _metres(v) -> float:
+    """A length Apple saved as "2025 cm", "20.3 m" or "66 ft", in metres (NaN if none)."""
+    m = re.match(r"\s*([-\d.]+)\s*([a-z]*)", v or "")
+    if not m:
+        return float("nan")
+    return float(m.group(1)) * {"cm": .01, "m": 1, "km": 1000, "ft": .3048, "in": .0254, "mi": 1609.344}.get(m.group(2), 1)
+
+
 def _tracks(src, workouts):
     tracks = []
     used = set()
@@ -606,6 +614,8 @@ def _tracks(src, workouts):
             start = datetime.strptime(w["start"], TS)
             t = Track(id=os.path.basename(r), start=start, kind=kind, lat=lat, lon=lon, ele=ele, t=_gpx_times(tim))
             t.distance_km = t.path_km()
+            if len(w["routes"]) == 1:
+                t.device_climb_m = _metres(w["meta"].get("HKElevationAscended"))
             if np.isfinite(ele).sum() > 10:
                 sm = pd.Series(ele).rolling(15, center=True, min_periods=3).median()
                 t.ascent_m = float(sm.diff().clip(lower=0).sum())

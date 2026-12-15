@@ -136,7 +136,8 @@ continues a multi-day trek. This applies only if the trek had moved on, so day h
 A trek also goes on after a **transfer** (a ride of up to 60 km overnight, dashed on the map). This needs the day before
 to have ended away from where it began, the next walk to go from one place to another, and the trek to have at least one
 night walked on from where you slept. Once a trek has had such a night, it also goes on after a longer ride (up to 150 km),
-or a rest day, and through a day that comes back to where it began if the trek carries on from there.
+or a rest day. A ride followed by walking the very next morning keeps the trek going whatever the day's shape (a loop
+from the new place).
 If the app gets it wrong, **Join with the hike before** (next to Rename) and **Split it before day N** (in the recordings
 card) fix it by hand, and the change is kept. Nights are found from the times, so a workout paused overnight and resumed the
 next morning is two days. A new day starts after a break of over 6 hours, or over 2 hours that runs past 4am.
@@ -238,10 +239,12 @@ write(pages, "posters", formats=("pdf", "png"), dpi=300)
 - **Home country** fills days with no location that are probably at home: before your first or after your last recorded place, gaps of three weeks or more, and gaps next to a home day, except days whose own clues (stand hours, daylight) rule home out. A short gap between two foreign places (often a trek with the watch charging overnight) stays unknown; add it as a trip if you know it.
 - **Sleep:** asleep time per night as detected by the watch; nights with under 2 hours are dropped (the watch was probably charging).
 - **Climbing and highest point:** from GPS altitude of recorded activities, smoothed; GPS altitude can be off by a few hundred feet.
-- **Hikes.** Elevation is smoothed over 60 m of distance walked (a rolling median, then a mean), so points logged while
-  standing still are averaged together instead of adding up their noise. Climbing then counts only once the smoothed
-  height has moved 2 m, so small wobbles don't count either. Smoothing over a number of points instead overstated climbing
-  by about a third on noisy watch altitude. *Moving* time leaves out
+- **Hikes.** Climbing comes from the watch's barometer where the workout saved it (Apple's `HKElevationAscended`, the
+  figure Apple Fitness shows); it is spread along the route in step with the climbing worked out from GPS altitude, so
+  splits and days add up to it. The page says which was used. Without it, elevation is smoothed over 40 m of distance
+  walked (a rolling median, then a mean), so points logged while standing still are averaged together, and climbing
+  counts once the smoothed height has moved 1 m. Those settings came out closest to the barometer on 109 real hikes
+  (median 2% over; most hikes within ±20%). Exports loaded before this version need loading again to get the barometer figures. *Moving* time leaves out
   stops (gaps over 5 minutes, or slower than 0.4 km/h). *Climbing rate* is height gained per hour on slopes steeper than 4%.
   *Going up* and *coming down* count moving time on slopes steeper than +3% and −3%. Heart rate at each point is the
   nearest watch reading within two minutes. Single-day hikes that start and finish within 300 m of each other, and are

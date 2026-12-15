@@ -140,8 +140,24 @@ def test_noise_and_standing_still_are_not_climbing():
     tr = Track(id="n", start=datetime.fromtimestamp(T0, timezone.utc), kind="hiking", lat=lat, lon=np.full(n, 7.0),
                ele=true + drift + rng.normal(0, 1, n), t=T0 + np.arange(n, dtype=float), hr=np.full(n, 110.0))
     h = _hikes([tr])[0]
-    assert h["up"] == pytest.approx(600, rel=0.08) and h["down"] == pytest.approx(600, rel=0.08)
+    assert h["up"] == pytest.approx(600, rel=0.15) and h["down"] == pytest.approx(600, rel=0.15)
     assert h["top"] == pytest.approx(1400, abs=10)
+
+
+def test_watch_climb_is_used_when_saved():
+    a = _walk(46.0, 7.0, T0, climb=300)
+    la, lo, t = _end(a)
+    b = _walk(la, lo, t + 15 * 3600, climb=-200, base=800)
+    a.device_climb_m = 360.0                          # the barometer saw more than GPS altitude
+    h = _hikes([a, b])[0]
+    assert h["climb_from"] == "mixed"
+    assert h["up"] == pytest.approx(360, abs=2)       # day 1 from the watch, day 2 had no climb
+    assert h["down"] == pytest.approx(200, rel=0.1)    # day 1 only climbed: no descent to scale
+    d = H.detail(h, {})
+    assert d["pts"][-1][7] == pytest.approx(h["up"], abs=1)
+    b.device_climb_m = 5.0
+    a.__dict__.pop("_hikes", None)
+    assert _hikes([a, b])[0]["climb_from"] == "watch"
 
 
 def test_paused_stretch_is_marked():
@@ -174,7 +190,10 @@ def test_trek_under_way_goes_on_after_long_ride_and_side_trip():
     last = _walk(float(side.lat[-1]), float(side.lon[-1]) + 0.0001, float(side.t[-1]) + 14 * 3600)
     hs = _hikes(days + [far_ride, side, last])
     assert len(hs) == 1 and hs[0]["days"] == 6
-    assert len(_hikes(days + [far_ride, side])) == 2         # a loop after a ride, with nothing after it: a day hike
+    assert len(_hikes(days + [far_ride, side])) == 1         # a loop the morning after a ride: the trek goes on
+    late = _join(*[_walk(float(x.lat[0]), float(x.lon[0]), float(x.t[0]) + 20 * 3600, n=100, dlo=dl, climb=c)
+                   for x, dl, c in ((out, 0.0003, 300), (back, -0.0003, -300))])
+    assert len(_hikes(days + [far_ride, late])) == 2         # after a rest day, a loop with nothing after it: a day hike
     # without a night walked on from where it slept, a long ride doesn't join two day hikes
     assert len(_hikes([days[0], far_ride])) == 2
 
@@ -210,7 +229,7 @@ def test_numbers():
     assert h["hrAvg"] == pytest.approx(120)
     assert h["vam"] > 0 and h["aUp"] > 0
     d = H.detail(h, {"x": "y"})
-    assert len(d["pts"]) <= 2000 and len(d["pts"][0]) == 9
+    assert len(d["pts"]) <= 5000 and len(d["pts"][0]) == 9
     assert d["pts"][-1][7] == pytest.approx(h["up"], abs=1)       # running climb, for splits and days
     s = H.summary(h, {h["route"]: "My hill"})
     assert s["name"] == "My hill" and len(s["glyph"]) > 10

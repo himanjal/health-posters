@@ -33,7 +33,7 @@ TRANSFER_DIST = 60.0
 TREK_RIDE_DIST, TREK_REST_GAP = 150.0, 48 * 3600   # rides and rest days once a trek is under way
 GAP_KM = 0.25                                       # two points this far apart: the recording was paused
 NIGHT_SHORT, NIGHT_LONG = 2 * 3600, 6 * 3600
-DEADBAND = 2.0                              # metres: smaller wobbles of the smoothed elevation aren't climbing
+DEADBAND = 1.0                              # metres: smaller wobbles of the smoothed elevation aren't climbing
 JUMP = 25.0                                 # metres of height between two points, beyond the distance walked
 SAME_DIST, SAME_LEN = 0.3, 0.15
 FT = 3.28084
@@ -104,13 +104,15 @@ def _groups(tracks, off=lambda t: 0.0, forced: dict | None = None):
             if night(prev.t[-1], tr.t[0]) and dist > TREK_DIST and moved:
                 one_way = far(tr, 0, tr, -1) > TREK_DIST
                 if _slept_out(grp, links, off):
-                    # an established trek (it has walked on from where it slept) goes on after a longer
-                    # ride or a rest day, and a day that comes back to where it began (a side trip from
-                    # a lodge) as long as the trek carries on from it
+                    # an established trek (it has walked on from where it slept) goes on after a ride of
+                    # up to TREK_RIDE_DIST when the walking starts again the next day, whatever its shape
+                    # (a loop from the new place); after a rest day, only with a walk to somewhere else
+                    # or a loop the trek carries on from
                     nxt = ts[n + 1] if n + 1 < len(ts) else None
                     goes_on = (nxt is not None and far(tr, -1, nxt, 0) <= TREK_DIST
                                and night(tr.t[-1], nxt.t[0]) and nxt.t[0] - tr.t[-1] <= TREK_GAP)
-                    if tr.t[0] - prev.t[-1] <= TREK_REST_GAP and dist <= TREK_RIDE_DIST and (one_way or goes_on):
+                    next_day = gap <= 24 * 3600            # walking again the morning after the ride
+                    if dist <= TREK_RIDE_DIST and (next_day or (gap <= TREK_REST_GAP and (one_way or goes_on))):
                         grp.append(tr); links.append(True); kept.append(False)
                         continue
                 else:
@@ -196,7 +198,7 @@ def _despike(e, seg_km):
     return pd.Series(e).interpolate(limit_direction="both").to_numpy()
 
 
-def _smooth(e, d_km, step=5.0, win=60.0):
+def _smooth(e, d_km, step=5.0, win=40.0):
     """Elevation smoothed over distance walked (``win`` metres), not over a number of points: points
     logged while standing still are averaged together instead of adding up their noise."""
     s = pd.Series(e, dtype=float).interpolate(limit_direction="both")
@@ -242,7 +244,7 @@ def build(data, forced: dict | None = None) -> list[dict]:
         link = np.zeros(len(lat), dtype=bool); link[first[np.array(links, dtype=bool)]] = True
         off = _local_offset(data, tt[0])
         day = _days(tt, off)
-        h = _measure(lat, lon, ele, tt, hr, day, rec, link)
+        h = _measure(lat, lon, ele, tt, hr, day, rec, link, np.array([getattr(t, "device_climb_m", np.nan) for t in grp], dtype=float))
         if h is None:
             continue
         h.update(id=str(int(tt[0])), off=off, start_local=float(tt[0] + off),
@@ -261,7 +263,8 @@ def build(data, forced: dict | None = None) -> list[dict]:
     return hikes
 
 
-def _measure(lat, lon, ele, tt, hr, day, rec, link=None):
+def _measure(lat, lon, ele, tt, hr, day, rec, link=None, device=None):
+    """``device``: the watch's own climb for each recording (NaN where it saved none)."""
     n = len(lat)
     if n < 20:
         return None
@@ -284,6 +287,23 @@ def _measure(lat, lon, ele, tt, hr, day, rec, link=None):
     sp = np.where(dt > 0, seg / np.maximum(dt, 1e-9) * 3600, 0)
     moving = same & (dt > 0) & (dt < 300) & (sp > 0.4)
     de = np.zeros(n); de[1:] = np.diff(ec); de[~same] = 0      # climbing counts from the dead-banded line
+    # the watch's barometer measures climbing better than GPS altitude: where it saved a figure for a
+    # recording, that is the climb, spread along the way like the climb worked out from the route; the
+    # descent keeps the recording's net change of height
+    from_watch = 0
+    if device is not None:
+        for k, target in enumerate(device):
+            m = rec == k
+            up_k = de[m & (de > 0)].sum(); dn_k = -de[m & (de < 0)].sum()
+            if not np.isfinite(target):
+                continue
+            from_watch += 1
+            if up_k <= 0:
+                continue                  # nothing on the route to spread it along
+            want_dn = max(0.0, target - (up_k - dn_k))
+            de[m & (de > 0)] *= target / up_k
+            if dn_k > 0:
+                de[m & (de < 0)] *= want_dn / dn_k
     # slope over about 30 m either side, so a single noisy point doesn't count as a cliff
     a = np.searchsorted(d, d - .03); b = np.clip(np.searchsorted(d, d + .03), 0, n - 1)
     run = (d[b] - d[a]) * 1000
@@ -308,7 +328,7 @@ def _measure(lat, lon, ele, tt, hr, day, rec, link=None):
     return {"n": n, "lat": lat, "lon": lon, "es": es, "t": tt, "hr": hr, "day": day, "rec": rec, "d": d,
             "days": days, "dist": float(d[-1]), "up": up, "down": down, "mv": mv, "elapsed": float(tt[-1] - tt[0]),
             "top": float(es[hi]), "hi": hi, "dayidx": dayidx, "transfers": [[int(i), km] for i, km in zip(np.flatnonzero(link), tr_km)],
-            "gaps": np.flatnonzero(gap).tolist(), "cu": np.cumsum(np.clip(de, 0, None)), "cd": np.cumsum(np.clip(-de, 0, None)),
+            "gaps": np.flatnonzero(gap).tolist(), "climb_from": ("watch" if device is not None and from_watch == len(device) else "mixed" if from_watch else "gps"), "cu": np.cumsum(np.clip(de, 0, None)), "cd": np.cumsum(np.clip(-de, 0, None)),
             "vam": float(de[climb].sum() / (dt[climb].sum() / 3600)) if dt[climb].sum() > 0 else 0.0,
             "aT": float(dt[asc].sum()), "aUp": float(de[asc & (de > 0)].sum()),
             "dT": float(dt[dsc].sum()), "dDn": float(-de[dsc & (de < 0)].sum()),
@@ -345,7 +365,7 @@ def _repeats(hikes):
 
 # ---------- what the page gets
 SUMMARY = ("id", "route", "repeats", "date", "days", "dist", "up", "down", "mv", "elapsed", "top", "vam", "aT", "aUp", "dT", "dDn",
-           "hrAvg", "hrMax", "bands", "country", "start_local")
+           "hrAvg", "hrMax", "bands", "country", "start_local", "climb_from")
 
 
 def summary(h, names: dict) -> dict:
@@ -369,7 +389,7 @@ def _xy(lat, lon):
     return lon * 111.32 * ref, lat * 110.57
 
 
-def detail(h, names: dict, max_points: int = 2000) -> dict:
+def detail(h, names: dict, max_points: int = 5000) -> dict:
     """One hike's points (thinned to ``max_points``, keeping each day's ends) for the map and profile."""
     n = h["n"]
     keep = set(np.linspace(0, n - 1, min(n, max_points)).astype(int).tolist())
