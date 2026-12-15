@@ -313,3 +313,15 @@ def test_dates_portable_to_windows():
     assert not bad, bad
     from healthposters.dates import when
     assert when("2025-01-05 19:05", "%a %-d %b %Y, %-I:%M%p") == "Sun 5 Jan 2025, 7:05PM"
+
+
+def test_dashboard_assets_served_as_package_resources(tmp_path, monkeypatch):
+    monkeypatch.setenv("HEALTHPOSTERS_HOME", str(tmp_path))
+    import importlib
+    import healthposters.web.app as webapp
+    importlib.reload(webapp)
+    c = webapp.create_app().test_client()
+    for name, kind in (("explore.js", "javascript"), ("explore.css", "css")):
+        r = c.get(f"/assets/{name}")
+        assert r.status_code == 200 and kind in r.headers["Content-Type"] and len(r.data) > 1000
+    assert c.get("/assets/../app.py").status_code == 404 and c.get("/assets/nope.js").status_code == 404

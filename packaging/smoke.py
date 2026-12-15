@@ -1,0 +1,93 @@
+"""Launch a built app and use it like a person would: home page, sample data, posters, the
+dashboard (with its script and styles) and a PDF made with the computer's own Chrome.
+
+    python packaging/smoke.py "dist/Health Posters.app/Contents/MacOS/Health Posters"
+"""
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import uuid
+
+
+def get(url, timeout=60):
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return r.status, r.headers.get("Content-Type", ""), r.read(), r.geturl()
+
+
+def post_form(url, fields):
+    b = uuid.uuid4().hex
+    body = "".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in fields.items()) + f"--{b}--\r\n"
+    req = urllib.request.Request(url, data=body.encode(), headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return r.geturl()
+
+
+def check(cond, what):
+    print(("ok   " if cond else "FAIL ") + what, flush=True)
+    if not cond:
+        raise SystemExit(1)
+
+
+def main(exe):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    home = tempfile.mkdtemp(prefix="hp-smoke-")
+    env = dict(os.environ, HEALTHPOSTERS_HOME=home, HEALTHPOSTERS_PORT=str(port), HEALTHPOSTERS_NO_UPDATE_CHECK="1",
+               BROWSER="true", PLAYWRIGHT_BROWSERS_PATH=os.path.join(home, "no-browsers"))   # PDFs must use the system Chrome
+    proc = subprocess.Popen([exe], env=env)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        for _ in range(120):
+            try:
+                st, _, body, _ = get(base + "/", timeout=3)
+                break
+            except Exception:
+                if proc.poll() is not None:
+                    check(False, f"app exited early with code {proc.returncode}")
+                time.sleep(1)
+        else:
+            check(False, "home page within 2 minutes")
+        check(b'id="drop"' in body, "home page with the drop zone")
+        job = post_form(base + "/jobs", {"sample": "1", "person": "Smoke", "home": "US", "units": "metric"})
+        check("/jobs/" in job, f"sample job created ({job})")
+        for _ in range(240):
+            s = json.loads(get(job + "/status")[2])
+            if s["status"] in ("ready", "error"):
+                break
+            time.sleep(1)
+        check(s["status"] == "ready", f"sample data loaded and posters drawn ({s.get('message')})")
+        page = get(job)[2].decode()
+        posters = re.findall(r'data-poster="([^"]+)"', page)
+        check(len(posters) >= 15, f"{len(posters)} posters on the results page")
+        st, ct, body, _ = get(f"{job}/poster/{posters[0]}.html")
+        check(st == 200 and b"poster" in body, f"poster page {posters[0]}")
+        ex = get(job + "/explore")[2].decode()
+        assets = re.findall(r'(?:href|src)="(/[^"]+\.(?:css|js)[^"]*)"', ex)
+        check(len(assets) >= 2, f"dashboard links its script and styles ({assets})")
+        for a in assets:
+            st, ct, body, _ = get(base + a)
+            check(st == 200 and len(body) > 1000 and ("css" in ct or "javascript" in ct), f"{a} served ({len(body)} bytes, {ct})")
+        meta = json.loads(get(job + "/api/meta")[2])
+        check(len(meta.get("views", [])) >= 15, "dashboard API lists the views")
+        v = json.loads(get(job + "/api/view/fitness")[2])
+        check(v.get("available") and v["pages"], "dashboard draws the fitness line")
+        st, ct, body, _ = get(f"{job}/file/{posters[0]}.pdf", timeout=180)
+        check(st == 200 and body[:4] == b"%PDF", f"PDF made with this computer's Chrome ({len(body)} bytes)")
+        print("all good")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(10)
+        except Exception:
+            proc.kill()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

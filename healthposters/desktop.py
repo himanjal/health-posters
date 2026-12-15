@@ -2,6 +2,7 @@
 to reopen it or quit. Everything runs on this computer; nothing is uploaded anywhere."""
 from __future__ import annotations
 
+import os
 import socket
 import sys
 import threading
@@ -43,10 +44,11 @@ def serve(port: int):
 
 
 def main():
-    if _ours(PREFERRED_PORT):                 # already open: just show it again
+    forced = os.environ.get("HEALTHPOSTERS_PORT")      # tests pick their own port
+    if not forced and _ours(PREFERRED_PORT):           # already open: just show it again
         webbrowser.open(f"http://127.0.0.1:{PREFERRED_PORT}/")
         return
-    port = _free_port()
+    port = int(forced) if forced else _free_port()
     srv = serve(port)
     url = f"http://127.0.0.1:{port}/"
     updates.check()
