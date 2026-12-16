@@ -138,6 +138,8 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     workouts = []                                      # dicts
     hr_sum = defaultdict(float); hr_n = defaultdict(int)  # (utc ordinal, half-hour) -> sum, count
     hr_off = defaultdict(lambda: defaultdict(int))       # utc ordinal -> {offset hours: count}
+    from array import array
+    hr_t, hr_v = array("d"), array("f")                  # every heart-rate sample: UTC seconds, bpm (for hikes)
     step_h = defaultdict(float)                          # (utc ordinal, hour, source) -> steps
     rings, profile = [], {}
     other_tz = defaultdict(lambda: defaultdict(int))     # date -> {tz: count} from non-sleep records
@@ -204,6 +206,8 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
                     k = (od, mins // 30)
                     hr_sum[k] += v; hr_n[k] += 1
                     hr_off[od][off] += 1
+                    s_ = el.get("startDate", "")
+                    hr_t.append((od - 719163) * 86400 + mins * 60 + int(s_[17:19] or 0)); hr_v.append(v)
                 except (TypeError, ValueError, IndexError):
                     pass
             elif t == STAND:
@@ -330,6 +334,8 @@ def load(path: str, progress=lambda msg, frac=None: None) -> HealthData:
     # ----- routes -----
     progress("Reading GPS routes", 0.9)
     data.tracks = _tracks(src, workouts)
+    _hike_heart_rate(data.tracks, hr_t, hr_v)
+    del hr_t, hr_v
     if not data.tracks:
         data.notes.append("No GPS routes found in the export.")
     data.places = _more_places(data.places, other_tz, data.tracks)
@@ -535,6 +541,38 @@ def _workouts(workouts) -> pd.DataFrame:
     return W[W.duration_min.fillna(0) > 0]
 
 
+def _gpx_times(tim):
+    """GPX <time> strings -> UTC seconds since 1970 (None if the file has no times)."""
+    if not tim or tim[0] is None:
+        return None
+    t = pd.to_datetime(pd.Series(tim), utc=True, errors="coerce")
+    if t.isna().mean() > .2:
+        return None
+    return (t - pd.Timestamp("1970-01-01", tz="UTC")).dt.total_seconds().interpolate(limit_direction="both").to_numpy()
+
+
+def _hike_heart_rate(tracks, hr_t, hr_v):
+    """Heart rate at each point of each hiking route, from the watch's samples (nearest within
+    2 minutes; short gaps filled in). Other activities don't need it, so they're left alone."""
+    if not len(hr_t):
+        return
+    T = np.frombuffer(hr_t, dtype=float)
+    V = np.frombuffer(hr_v, dtype=np.float32).astype(float)
+    order = np.argsort(T, kind="stable")
+    T, V = T[order], V[order]
+    for tr in tracks:
+        if tr.kind != "hiking" or tr.t is None:
+            continue
+        a, b = np.searchsorted(T, [tr.t[0] - 300, tr.t[-1] + 300])
+        if b - a < 3:
+            continue
+        tt, vv = T[a:b], V[a:b]
+        j = np.clip(np.searchsorted(tt, tr.t), 1, len(tt) - 1)
+        near = np.where(np.abs(tt[j - 1] - tr.t) < np.abs(tt[j] - tr.t), j - 1, j)
+        hr = np.where(np.abs(tt[near] - tr.t) <= 120, vv[near], np.nan)
+        tr.hr = pd.Series(hr).interpolate(limit=300, limit_area="inside").to_numpy()
+
+
 def _parse_gpx(fh):
     lat, lon, ele, tim = [], [], [], []
     for _, el in ET.iterparse(fh, events=("end",)):
@@ -549,6 +587,14 @@ def _parse_gpx(fh):
             ele.append(np.nan if e is None else e); tim.append(t)
             el.clear()
     return np.array(lat), np.array(lon), np.array(ele), tim
+
+
+def _metres(v) -> float:
+    """A length Apple saved as "2025 cm", "20.3 m" or "66 ft", in metres (NaN if none)."""
+    m = re.match(r"\s*([-\d.]+)\s*([a-z]*)", v or "")
+    if not m:
+        return float("nan")
+    return float(m.group(1)) * {"cm": .01, "m": 1, "km": 1000, "ft": .3048, "in": .0254, "mi": 1609.344}.get(m.group(2), 1)
 
 
 def _tracks(src, workouts):
@@ -566,8 +612,10 @@ def _tracks(src, workouts):
             if len(lat) < 20:
                 continue
             start = datetime.strptime(w["start"], TS)
-            t = Track(id=os.path.basename(r), start=start, kind=kind, lat=lat, lon=lon, ele=ele)
+            t = Track(id=os.path.basename(r), start=start, kind=kind, lat=lat, lon=lon, ele=ele, t=_gpx_times(tim))
             t.distance_km = t.path_km()
+            if len(w["routes"]) == 1:
+                t.device_climb_m = _metres(w["meta"].get("HKElevationAscended"))
             if np.isfinite(ele).sum() > 10:
                 sm = pd.Series(ele).rolling(15, center=True, min_periods=3).median()
                 t.ascent_m = float(sm.diff().clip(lower=0).sum())
@@ -582,7 +630,7 @@ def _tracks(src, workouts):
         m = re.search(r"(\d{4}-\d{2}-\d{2})", name)
         start = datetime.fromisoformat(tim[0].replace("Z", "+00:00")) if tim and tim[0] else (
             datetime.fromisoformat(m.group(1)) if m else datetime(1970, 1, 1))
-        t = Track(id=name, start=start, kind="other", lat=lat, lon=lon, ele=ele)
+        t = Track(id=name, start=start, kind="other", lat=lat, lon=lon, ele=ele, t=_gpx_times(tim))
         t.distance_km = t.path_km()
         tracks.append(t)
     tracks.sort(key=lambda t: pd.Timestamp(t.start).tz_localize(None) if pd.Timestamp(t.start).tzinfo else pd.Timestamp(t.start))

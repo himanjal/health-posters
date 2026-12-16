@@ -44,11 +44,61 @@ def _ts(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%d %H:%M:%S %z")
 
 
-def _gpx(points, start: datetime) -> str:
-    pts = "".join(f'<trkpt lat="{la:.6f}" lon="{lo:.6f}"><ele>{el:.1f}</ele><time>{(start + timedelta(seconds=i * 20)).astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}</time></trkpt>'
-                  for i, (la, lo, el) in enumerate(points))
+def _gpx(points, start) -> str:
+    """``start`` is the first point's time (points then 20 s apart), or a list of every point's time."""
+    times = start if isinstance(start, list) else [start + timedelta(seconds=i * 20) for i in range(len(points))]
+    pts = "".join(f'<trkpt lat="{la:.6f}" lon="{lo:.6f}"><ele>{el:.1f}</ele><time>{tm.astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}</time></trkpt>'
+                  for (la, lo, el), tm in zip(points, times))
     return ('<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="healthposters demo" xmlns="http://www.topografix.com/GPX/1/1">'
             f"<trk><trkseg>{pts}</trkseg></trk></gpx>")
+
+
+def _walk_times(rnd, points, st, fit):
+    """Each point's time when walked at a hiker's pace on each slope (slower in thin air), with a few breaks."""
+    times, t = [st], st
+    for (la0, lo0, e0), (la1, lo1, e1) in zip(points, points[1:]):
+        km = math.hypot((la1 - la0) * 110.57, (lo1 - lo0) * 111.32 * math.cos(math.radians(la0)))
+        v = 6 * math.exp(-3.5 * abs((e1 - e0) / max(km * 1000, 1) + .05)) * (.8 + .25 * fit) * rnd.uniform(.9, 1.1)
+        if e1 > 3000:
+            v *= 1 - (e1 - 3000) / 8000
+        t += timedelta(seconds=km / max(v, .3) * 3600 + (rnd.uniform(300, 900) if rnd.random() < .01 else 0))
+        times.append(t)
+    return times
+
+
+def _hike_hr(points, times, fit, rnd):
+    """A heart-rate sample about every minute: higher on the way up, and at altitude."""
+    out, last = [], None
+    for k in range(1, len(points)):
+        if last and (times[k] - last).total_seconds() < 60:
+            continue
+        dt = max((times[k] - times[k - 1]).total_seconds(), 1)
+        climb = max(0.0, points[k][2] - points[k - 1][2]) / dt * 3600
+        out.append((times[k], 100 + climb * .06 - 10 * fit + max(0.0, points[k][2] - 2800) * .006 + rnd.gauss(0, 4)))
+        last = times[k]
+    return out
+
+
+def _home_loop(la, lo):
+    """The same loop in the hills near home, walked again and again."""
+    r = random.Random(777)
+    return _route(r, la + .35, lo - .05, 11, 420, 60, n=320)
+
+
+def _trek(la, lo):
+    """Five days through the hills, one continuous route: up to a high pass on day 4, then down."""
+    r = random.Random(4242)
+    pts, x, y, heading, n = [], 0.0, 0.0, .6, 5 * 260
+    for i in range(n):
+        # Wander about a course that bends slowly, so the path winds but keeps going somewhere.
+        course = .6 + .9 * math.sin(i / 400)
+        heading += r.gauss(0, .22) + .06 * (course - heading)
+        x += math.cos(heading) * .00028; y += math.sin(heading) * .00028
+        f = i / (n - 1)
+        el = 2600 + 1950 * math.sin(math.pi * min(1, f / .78) / 2) ** 1.4 * (1 if f < .78 else 1 - (f - .78) / .22 * .55)
+        el += 70 * math.sin(i / 31) + 35 * math.sin(i / 11) + r.gauss(0, 2)   # ups and downs along the way
+        pts.append((la + y, lo + x / math.cos(math.radians(la)), el))
+    return [pts[k * 260:(k + 1) * 260 + 1] for k in range(5)]
 
 
 def _route(rnd, la, lo, km, climb, base_ele, n=240):
@@ -75,6 +125,13 @@ def make_demo(path: str, seed: int = 7) -> str:
     routes: dict[str, str] = {}
     W, P = "Alex’s Apple Watch", "Alex’s iPhone"
     days = (END - START).days + 1
+    loop = _home_loop(HOME[1], HOME[2])
+    trek = dict(zip([date(2024, 1, 8) + timedelta(days=k) for k in range(5)], _trek(28.05, 84.85)))
+    for k in (3, 4):                  # a jeep ride before day 4: the walk goes on 13 km away, lower down
+        dd = date(2024, 1, 8) + timedelta(days=k)
+        trek[dd] = [(la + .04, lo + .12, e - 250) for la, lo, e in trek[dd]]
+    hike_n = 0
+    trnd = random.Random(seed + 1)   # the timed hikes draw from their own stream, leaving the rest as it was
     prev_tz = HOME[0]
     jet = 0.0
     for i in range(days):
@@ -168,13 +225,50 @@ def make_demo(path: str, seed: int = 7) -> str:
         if weekend and not travel and 5 <= d.month <= 9 and rnd.random() < 0.35:
             km = rnd.uniform(20, 55)
             wk.append(("Cycling", ldt(9), km / 22 * 60, km, rnd.uniform(80, 400), 10))
-        if travel and where in ("Dolomites", "Nepal", "Switzerland", "Japan", "Portugal", "Mexico") and rnd.random() < 0.6:
+        if travel and where in ("Dolomites", "Nepal", "Switzerland", "Japan", "Portugal", "Mexico") and rnd.random() < 0.6 and not date(2024, 1, 7) <= d <= date(2024, 1, 13):
             km = rnd.uniform(6, 18)
             climb = {"Dolomites": 900, "Nepal": 1100, "Switzerland": 1200}.get(where, 350) * rnd.uniform(0.6, 1.2)
             base_ele = {"Dolomites": 1800, "Nepal": 2600, "Switzerland": 1700, "Mexico": 2300}.get(where, 100)
             wk.append(("Hiking", ldt(8, 30), km / 3.5 * 60 + climb / 6, km, climb, base_ele))
         if d.weekday() == 5 and not travel and rnd.random() < 0.15:
             wk.append(("Tennis", ldt(10), rnd.uniform(50, 90), None, 0, 0))
+        timed = []                        # recordings: ([(points, start or None), ...], minutes after the last)
+        if d == date(2024, 1, 8):         # days 1 and 2 in one recording, paused for the night
+            timed.append(([(trek[d], ldt(7, 20)), (trek[d + timedelta(days=1)], ldt(7, 20, dd=1))], 0))
+        elif d == date(2024, 1, 10):      # an accidental stop: two recordings for one day
+            leg = trek[d]; c = len(leg) * 45 // 100
+            timed += [([(leg[:c + 1], ldt(7, 10))], 0), ([(leg[c + 1:], None)], 8)]
+        elif d in trek and d != date(2024, 1, 9):
+            timed.append(([(trek[d], ldt(7, 20))], 0))
+        elif not travel and weekend and 4 <= d.month <= 10 and d.toordinal() % 35 in (0, 1, 2, 3, 4, 5, 6) and d.weekday() == 6:
+            timed.append(([(loop, ldt(8, 45))], 0))
+        prev_end = None
+        for parts, wait in timed:
+            pts, times = [], []
+            for part, st0 in parts:
+                times += _walk_times(trnd, part, st0 or prev_end + timedelta(minutes=wait), fit)
+                pts += part
+            if parts[0][0] is loop and trnd.random() < .3:
+                # paused at the top; on resuming, the altitude reads 0 for a while
+                k = max(range(len(pts)), key=lambda j: pts[j][2])
+                times = times[:k + 1] + [t + timedelta(minutes=20) for t in times[k + 1:]]
+                pts = pts[:k + 1] + [(la, lo, 0.0) for la, lo, _ in pts[k + 1:k + 26]] + pts[k + 26:]
+            if d == date(2024, 1, 12):        # paused for half a kilometre on the last day: no points there
+                pts, times = pts[:100] + pts[117:], times[:100] + times[117:]
+            st = times[0]
+            prev_end = times[-1]
+            km = sum(math.hypot((b[0] - a[0]) * 110.57, (b[1] - a[1]) * 111.32 * math.cos(math.radians(a[0]))) for a, b in zip(pts, pts[1:]))
+            hr = _hike_hr(pts, times, fit, trnd)
+            for tm, v in hr:
+                recs.append(f'<Record type="HKQuantityTypeIdentifierHeartRate" sourceName="{W}" unit="count/min" startDate="{_ts(tm)}" endDate="{_ts(tm)}" value="{v:.0f}"/>')
+            hike_n += 1
+            name = f"route_{fmt_when(st, '%Y-%m-%d_%-I.%M%p')}_{hike_n}.gpx"
+            routes[name] = _gpx(pts, times)
+            en, avg = times[-1], sum(v for _, v in hr) / max(len(hr), 1)
+            stats = (f'<WorkoutStatistics type="HKQuantityTypeIdentifierDistanceWalkingRunning" startDate="{_ts(st)}" endDate="{_ts(en)}" sum="{km:.2f}" unit="km"/>'
+                     f'<WorkoutStatistics type="HKQuantityTypeIdentifierHeartRate" startDate="{_ts(st)}" endDate="{_ts(en)}" average="{avg:.0f}" minimum="85" maximum="{avg + 25:.0f}" unit="count/min"/>')
+            workouts.append(f'<Workout workoutActivityType="HKWorkoutActivityTypeHiking" duration="{(en - st).total_seconds() / 60:.1f}" durationUnit="min" sourceName="{W}" startDate="{_ts(st)}" endDate="{_ts(en)}">'
+                            f'<MetadataEntry key="HKTimeZone" value="{tzname}"/>{stats}<WorkoutRoute sourceName="{W}" startDate="{_ts(st)}" endDate="{_ts(en)}"><FileReference path="/workout-routes/{name}"/></WorkoutRoute></Workout>')
         for kind, st, mins, km, climb, base_ele in wk:
             st += timedelta(minutes=rnd.gauss(0, 35))
             en = st + timedelta(minutes=mins)

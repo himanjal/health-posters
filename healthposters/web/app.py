@@ -162,6 +162,8 @@ def create_app() -> Flask:
     os.makedirs(JOBS, exist_ok=True)
     from . import explore
     explore.register(app, _job_dir, _meta)
+    from . import hikes as hikes_page
+    hikes_page.register(app, _job_dir, _meta, _save_meta)
     countries = sorted({c for c in _tables()[0].values() if c}, key=country_name)
 
     @app.get("/")
@@ -554,7 +556,7 @@ JOB = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="
 {% if not pw[0] %}<p class="warn">PDF and PNG downloads need Playwright: <code>pip install playwright &amp;&amp; playwright install chromium</code></p>{% endif %}
 <div class="card" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:18px;background:var(--ink);color:#fff;border:0">
 <div style="flex:1;min-width:260px"><b style="font-size:20px">Explore your data</b><br><span style="opacity:.8">Every poster as a live dashboard: filter by dates, places and weekdays, tune each view, hover for details and click any day to see everything recorded on it.</span></div>
-<a class="btn acc" href="/jobs/{{jid}}/explore">Open the dashboard →</a></div>
+<div class="row"><a class="btn acc" href="/jobs/{{jid}}/explore">Open the dashboard →</a>{% if s.tracks %}<a class="btn alt" href="/jobs/{{jid}}/hikes">Your hikes →</a>{% endif %}</div></div>
 <div class="row" style="margin-bottom:18px"><a class="btn alt" href="/jobs/{{jid}}/all.zip?dpi=150">Download all (PDF + PNG)</a><a class="btn alt" href="/jobs/{{jid}}/all.zip?dpi=300">Download all, print quality (300 DPI)</a></div>
 <div class="grid">{% for p in m.posters %}<div class="tile"><a class="thumb" href="/jobs/{{jid}}/poster/{{p}}.html" target="_blank" data-poster="{{p}}" data-i="{{loop.index0}}" aria-label="View {{ p.replace('-',' ') }}"><iframe src="/jobs/{{jid}}/poster/{{p}}.html" title="{{p}}" loading="lazy" tabindex="-1"></iframe></a>
 <div class="row"><b style="flex:1">{{ p.replace('-',' ')|capitalize }}</b><a class="btn alt" href="/jobs/{{jid}}/file/{{p}}.pdf">PDF</a><a class="btn alt" href="/jobs/{{jid}}/file/{{p}}.png?dpi=300">PNG</a></div></div>{% endfor %}</div>

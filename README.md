@@ -113,6 +113,38 @@ Each export gets a dashboard (**Open the dashboard →** on the results page, or
 - **Export** the current view, with your filters and settings, as PDF, PNG or HTML.
 - The whole state lives in the URL, so **Copy link** gives you a bookmark of exactly this view.
 
+### Hikes
+
+Every hiking workout with a GPS route gets its own page (**Your hikes →** on the results page, or `/jobs/<id>/hikes`).
+A list of your hikes on the left drives three views:
+
+![One hike: a five-day trek](docs/hikes.png)
+
+
+- **All hikes:** climbing rate hike by hike, with a trend line; climbing rate by altitude band (every 1,000, 3,000 or
+  5,000 ft, or 300, 1,000 or 1,500 m), one line per year; average heart rate hike by hike; and totals year by year.
+- **One hike:** the route map (zoom with the buttons, a pinch or ⌘/Ctrl-scroll; nights are numbered; a dashed line is a
+  ride or a stretch where the recording was paused) and the elevation profile, linked (hover one to see the spot on the other, with
+  distance, time, elevation, heart rate, pace and grade), mile or kilometre splits, heart-rate zones, time going up
+  against time coming down and, for a trek, each day with where you slept. **Rename** a hike to give it a name.
+- **Compare:** tick hikes to compare them. Elevation gained against hours moving puts every hike on one graph, and you
+  can compare going up with coming down. Walks of the same route are marked ×N: one click compares them all, mile by mile.
+
+Recordings are joined into whole hikes. A recording that starts within 2 hours and 300 m of where the last one
+stopped is the same outing (an accidental stop). One that starts within 36 hours and 1 km of the last finish
+continues a multi-day trek. This applies only if the trek had moved on, so day hikes from the same hotel stay separate.
+A trek also goes on after a **transfer** (a ride of up to 60 km overnight, dashed on the map). This needs the day before
+to have ended away from where it began, the next walk to go from one place to another, and the trek to have at least one
+night walked on from where you slept. Once a trek has had such a night, it also goes on after a longer ride (up to 150 km),
+or a rest day. A ride followed by walking the very next morning keeps the trek going whatever the day's shape (a loop
+from the new place).
+If the app gets it wrong, **Join with the hike before** (next to Rename) and **Split it before day N** (in the recordings
+card) fix it by hand, and the change is kept. Nights are found from the times, so a workout paused overnight and resumed the
+next morning is two days. A new day starts after a break of over 6 hours, or over 2 hours that runs past 4am.
+Altitude glitches are smoothed over, for example the altitude reading 0 for a while after a pause. A stretch that drops
+or jumps further than a walker could and then comes back is filled in, and a step that stays is lined up.
+Exports loaded with an older version need loading again for this page (it needs each point's time).
+
 ### Sample data
 
 ```bash
@@ -207,6 +239,19 @@ write(pages, "posters", formats=("pdf", "png"), dpi=300)
 - **Home country** fills days with no location that are probably at home: before your first or after your last recorded place, gaps of three weeks or more, and gaps next to a home day, except days whose own clues (stand hours, daylight) rule home out. A short gap between two foreign places (often a trek with the watch charging overnight) stays unknown; add it as a trip if you know it.
 - **Sleep:** asleep time per night as detected by the watch; nights with under 2 hours are dropped (the watch was probably charging).
 - **Climbing and highest point:** from GPS altitude of recorded activities, smoothed; GPS altitude can be off by a few hundred feet.
+- **Hikes.** Climbing comes from the watch's barometer where the workout saved it (Apple's `HKElevationAscended`, the
+  figure Apple Fitness shows); it is spread along the route in step with the climbing worked out from GPS altitude, so
+  splits and days add up to it. The page says which was used. Without it, elevation is smoothed over 40 m of distance
+  walked (a rolling median, then a mean), so points logged while standing still are averaged together, and climbing
+  counts once the smoothed height has moved 1 m. Those settings came out closest to the barometer on 109 real hikes
+  (median 2% over; most hikes within ±20%). Exports loaded before this version need loading again to get the barometer figures. *Moving* time leaves out
+  stops (gaps over 5 minutes, or slower than 0.4 km/h). *Climbing rate* is height gained per hour on slopes steeper than 4%.
+  *Going up* and *coming down* count moving time on slopes steeper than +3% and −3%. Heart rate at each point is the
+  nearest watch reading within two minutes.
+- **The same hike, walked again (×N).** Day hikes that start within 300 m of each other count as the same hike when the
+  shorter keeps to the longer one's trail: at least 85% of it within 75 m of the longer one's path, and at least half as
+  long. Going further one time still counts; a different trail from the same trailhead doesn't, even if it ends in the
+  same place. Each group is built around its longest walk, so a short stroll up a shared approach can't join two trails.
 - **Fitness score.** Each measure (VO2 max 25%, resting heart rate 20%, HRV 15%, steps 15%, exercise minutes 10%,
   sleep 10%, walking speed 5%) is smoothed over a trailing window (28 days by default), then scored 0–100 as its
   percentile within *your own* history, flipped where lower is better (resting heart rate). The score is the weighted

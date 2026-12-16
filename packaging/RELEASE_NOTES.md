@@ -2,6 +2,16 @@
 
 Turn your Apple Health (or Garmin) export into posters and a dashboard you can explore. Everything runs on your own computer: your health data is never uploaded anywhere.
 
+### New: Hikes
+A page for every hiking workout with a GPS route (**Your hikes →** on the results page):
+- **One hike:** the route map and elevation profile, linked; zoom into the map; mile splits, heart-rate zones, going up against coming down, and for treks each day with where you slept.
+- **All hikes:** climbing rate over time and by altitude, average heart rate, year by year.
+- **Compare:** elevation gained against time for any hikes you tick; hikes you've done more than once are marked ×N, even when you went further one time.
+- Multi-day treks are put together from their recordings, including workouts paused overnight, accidental stops and transfers between days. If one is wrong, join or split it by hand.
+- Climbing uses your watch's barometer where it saved a figure, the same number Apple Fitness shows.
+
+If you loaded your export with an older version, delete it on the results page and load it again to see your hikes.
+
 ### Mac (Apple Silicon: M1 or newer)
 1. Download **HealthPosters-Mac.zip** below and double-click it to unzip. Drag **Health Posters** into your Applications folder.
 2. Double-click **Health Posters**. The first time, your Mac says it can't verify the app (it isn't from the App Store). Click **Done**.

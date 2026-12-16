@@ -81,6 +81,9 @@ class Track:
     name: str = ""
     distance_km: float = float("nan")
     ascent_m: float = float("nan")
+    t: np.ndarray | None = None    # UTC seconds since 1970 for each point, when the file has times
+    hr: np.ndarray | None = None   # heart rate at each point (bpm, NaN where unknown); filled for hikes
+    device_climb_m: float = float("nan")   # the watch's own climb for the workout (barometric), when it saved one
 
     @property
     def date(self) -> pd.Timestamp:

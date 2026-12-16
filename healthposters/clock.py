@@ -547,7 +547,9 @@ def hint(data, start, end, before: str | None = None, after: str | None = None) 
         good = days[days["usable"] & (days["lead"] > rep.get("free_lead", 1e9))]
         if len(good) >= max(1, 0.3 * len(days)):
             est = float(np.average(good["offset"], weights=good["lead"].clip(upper=30)))
-            cands = {c for c in cands if any(abs(o - est) <= 2 for o in country_offsets(c, a))}
+            # one of the country's clocks must fit the rhythm and the stand hours together
+            cands = {c for c in cands if any(abs(o - est) <= 2 and (stand_m is None or stand_minute_for(o) == stand_m)
+                                             for o in country_offsets(c, a))}
             used.append("rhythm")
     nh = data.not_here.reindex(days.index).dropna() if len(data.not_here) else pd.Series(dtype=object)
     if len(nh) >= 0.5 * len(days):
