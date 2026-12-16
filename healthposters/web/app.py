@@ -190,6 +190,11 @@ def create_app() -> Flask:
     app = Flask(__name__)
     app.jinja_env.filters["country_name"] = country_name
     app.config["MAX_CONTENT_LENGTH"] = None
+
+    @app.after_request
+    def _stamp(resp):                # lets a newly opened app tell whether this server is the same version
+        resp.headers["X-Health-Posters"] = __version__
+        return resp
     os.makedirs(JOBS, exist_ok=True)
     from . import explore
     explore.register(app, _job_dir, _meta)

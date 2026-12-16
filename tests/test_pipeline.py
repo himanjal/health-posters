@@ -313,3 +313,19 @@ def test_poster_files_need_no_internet():
     from healthposters.render import standalone
     html = standalone("<div class='poster'>x</div>")
     assert "googleapis" not in html and "gstatic" not in html and "data:font/woff2;base64," in html
+
+
+def test_desktop_reuses_only_the_same_version(monkeypatch):
+    """A new app must not show the pages of an older copy still running on the usual port."""
+    import threading
+    from werkzeug.serving import make_server
+    from healthposters import desktop
+    from healthposters.web.app import create_app
+    srv = make_server("127.0.0.1", 0, create_app(), threaded=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert desktop._ours(srv.port)
+        monkeypatch.setattr(desktop, "__version__", "0.0.1")
+        assert not desktop._ours(srv.port)
+    finally:
+        srv.shutdown()
