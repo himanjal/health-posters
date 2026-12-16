@@ -177,9 +177,11 @@ healthposters serve                         # then upload it, or click "Try it w
 
 The app can be packaged as a normal double-click app for Mac (Apple Silicon) and Windows, built by GitHub:
 
-1. Push a version tag, for example `git tag v0.2.0 && git push origin v0.2.0`. The **Build the app** workflow
-   tests, builds `HealthPosters-Mac.zip` and `HealthPosters-Windows.zip`, and publishes them on the repository's
-   Releases page with install steps (`packaging/RELEASE_NOTES.md`). You can also run it by hand from the Actions tab.
+1. Merge a pull request into `main`. The **Build the app** workflow tests, builds `HealthPosters-Mac.zip` and
+   `HealthPosters-Windows.zip`, and publishes them as a new release on the repository's Releases page with install
+   steps (`packaging/RELEASE_NOTES.md`). Each merge takes the next patch version after the latest tag (v0.2.2 →
+   v0.2.3); label the pull request `release:minor` or `release:major` for a bigger step, or `release:skip` for no
+   release. To publish an exact version, push a tag instead, for example `git tag v1.0.0 && git push origin v1.0.0`.
 2. Send your friend the release link. They unzip, double-click **Health Posters**, and their browser opens on the
    drop page. The app isn't signed by Apple or Microsoft, so the first launch shows a one-time warning; the release
    notes explain how to get past it.
