@@ -73,6 +73,13 @@ def main(exe):
         check(len(assets) >= 2, f"dashboard links its script and styles ({assets})")
         for a in assets:
             st, ct, body, _ = get(base + a)
+            if a.startswith("/static/fonts/"):      # a short @font-face sheet: check the font files it points at
+                fonts = re.findall(rb"url\((/static/fonts/[^)]+\.woff2)\)", body)
+                check(st == 200 and "css" in ct and len(fonts) >= 2, f"{a} served ({len(body)} bytes, {ct}, {len(fonts)} fonts)")
+                for f in fonts:
+                    fst, _, fb, _ = get(base + f.decode())
+                    check(fst == 200 and len(fb) > 10000, f"bundled font {f.decode()} served ({len(fb)} bytes)")
+                continue
             check(st == 200 and len(body) > 1000 and ("css" in ct or "javascript" in ct), f"{a} served ({len(body)} bytes, {ct})")
         meta = json.loads(get(job + "/api/meta")[2])
         check(len(meta.get("views", [])) >= 15, "dashboard API lists the views")
@@ -81,7 +88,7 @@ def main(exe):
         hp = get(job + "/hikes")[2].decode()
         for a in re.findall(r'(?:href|src)="(/[^"]+\.(?:css|js)[^"]*)"', hp):
             st, ct, body, _ = get(base + a)
-            check(st == 200 and len(body) > 1000, f"hikes page {a} served ({len(body)} bytes)")
+            check(st == 200 and len(body) > (200 if a.startswith("/static/fonts/") else 1000), f"hikes page {a} served ({len(body)} bytes)")
         hk = json.loads(get(job + "/api/hikes")[2])["hikes"]
         check(len(hk) > 20, f"{len(hk)} hikes listed")
         named = [h["name"] for h in hk if (h.get("place") or {}).get("region") and not h["name"].startswith(("Hike in", "Near "))]
