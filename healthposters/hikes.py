@@ -27,6 +27,7 @@ import pandas as pd
 
 from . import poi
 from .geo import country_name, latlon_country
+from .geo import region as geo_region
 
 SPLIT_GAP, SPLIT_DIST = 2 * 3600, 0.3      # seconds, km
 TREK_GAP, TREK_DIST = 36 * 3600, 1.0
@@ -263,6 +264,12 @@ def build(data, forced: dict | None = None) -> list[dict]:
                       "trailhead": poi.clean(info["trailhead"]) if info["trailhead"] else None}
         h["pois"] = info["pois"]
         h["place"]["route"] = info["route"]
+        h["region"] = geo_region(h["country"]) if h["country"] else "Unknown"
+        # each day's high point: [local time there, height]
+        h["dayTops"] = []
+        for a, b in h["dayidx"]:
+            j = a + int(np.nanargmax(h["es"][a:b + 1]))
+            h["dayTops"].append([round(float(h["t"][j] + h["off"])), round(float(h["es"][j]), 1)])
         h["default_name"] = poi.name_for(info, h["days"], h["hi"], h["top"], h["d"]) or poi.place_name(info, place)
     # the same hike walked again has one name: the one its longest walk earned
     by_route = {}
@@ -392,7 +399,7 @@ def _repeats(hikes):
 
 # ---------- what the page gets
 SUMMARY = ("id", "route", "repeats", "date", "days", "dist", "up", "down", "mv", "elapsed", "top", "vam", "aT", "aUp", "dT", "dDn",
-           "hrAvg", "hrMax", "bands", "country", "start_local", "climb_from", "place")
+           "hrAvg", "hrMax", "bands", "country", "start_local", "climb_from", "place", "region", "dayTops")
 
 
 def summary(h, names: dict) -> dict:

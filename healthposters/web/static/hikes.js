@@ -300,7 +300,7 @@ function allView() {
   <div class="grid two"><div class="card"><h2 style="margin:0">Climbing rate, hike by hike</h2><div class="dim">${IMP ? "Feet" : "Metres"} gained per hour on slopes steeper than 4%. Each dot is a hike; the line is the trend.</div><div><svg id="vam" role="img" aria-label="Climbing rate over time"></svg></div></div>
   <div class="card"><div class="head"><div><h2 style="margin:0">Climbing rate by altitude</h2><div class="dim">${IMP ? "Feet" : "Metres"} gained per hour in each band of height above sea level, year by year. Each line is a band.</div></div>
     <div class="seg" role="group" aria-label="Altitude bands">${BANDS().map(b => `<button aria-pressed="${S.band === b}" data-band="${b}">${b.toLocaleString()} ${EL()}</button>`).join("")}</div></div><div><svg id="alt" role="img" aria-label="Climbing rate by altitude band, per year"></svg></div></div></div>
-  <div class="card" style="margin-top:16px"><h2 style="margin:0">Highest point ever</h2><div class="dim">Your altitude record over time: the line steps up at each hike that went higher than any before. Grey dots are the other hikes' high points.</div><div><svg id="tops" role="img" aria-label="Highest point reached, over time"></svg></div></div>
+  <div class="card" style="margin-top:16px"><h2 style="margin:0">How high, each day</h2><div class="dim">The highest point you stood on, every day of every hike. Hover a stem for the day, click to open the hike.</div><div class="regkey" id="topsKey"></div><div><svg id="tops" role="img" aria-label="Highest point of each hiking day, over time, coloured by region"></svg></div></div>
   <div class="grid two" style="margin-top:16px"><div class="card"><h2 style="margin:0">Average heart rate, hike by hike</h2><div class="dim">Each dot is a hike; the line is the trend.</div><div><svg id="hra" role="img" aria-label="Average heart rate over time"></svg></div></div>
   <div class="card"><h2>Year by year</h2><div class="yrs"><div class="y dim"><span></span><span>${IMP ? "Miles" : "Kilometres"}</span><span>${IMP ? "Feet" : "Metres"} climbed</span></div>${Y.reverse().map(r => `<div class="y"><b style="font-weight:500">${r.y}</b><div><i style="width:${r.d / md * 100}%"></i><span class="dim">${Math.round(r.d)} ${DL()} · ${r.n} hike${r.n === 1 ? "" : "s"}</span></div><div><i class="c" style="width:${r.u / mu * 100}%"></i><span class="dim">${Math.round(r.u).toLocaleString()} ${EL()}</span></div></div>`).join("")}</div></div></div>
   <p class="note">From ${day(oldest)} to ${day(newest)}. Hover a dot for the hike, click to open it.</p>`;
@@ -359,28 +359,40 @@ function altChart(svg) {
   ends.forEach(e => g += T(W - mr + 8, e.y + 4, e.t, "start", e.c, 11.5, 500));
   svg.innerHTML = g; chartTip(svg, tips, W, Hh);
 }
-// the highest point ever, over time: a step up at each new record
+// how high, each day: a stem for every day of every hike up to that day's high point, coloured by
+// region of the world; the highest hikes are labelled
+const REGION_COL = {"Americas": "#2f6b55", "Europe": "#d2572b", "South Asia": "#d9a43a", "East & Southeast Asia": "#3f7cb0",
+  "Middle East & Africa": "#8e5ea2", "Oceania": "#4f9c97", "Unknown": "#b8ae98"};
 function topChart(svg) {
-  const Hh = 260, W = frame(svg, Hh), ml = 56, mr = 14, mt = 26, mb = 24;
-  const hs = HIKES.slice().sort((a, b) => a.start_local - b.start_local); if (!hs.length) return;
-  const x0 = +dateOf(hs[0]) - 3e9, x1 = +dateOf(hs.at(-1)) + 3e9;
-  const hi = Math.max(...hs.map(h => h.top)) * 1.1, lo = 0, X = t => ml + (t - x0) / (x1 - x0) * (W - ml - mr), Yf = m => mt + (hi - m) / (hi - lo) * (Hh - mt - mb); let g = "";
-  nice(lo * EF(), hi * EF(), 5).forEach(v => { const y = Yf(v / EF()); g += `<path d="M${ml} ${y}H${W - mr}" stroke="#d8d0c1"/>` + T(ml - 6, y + 4, v.toLocaleString(), "end") });
-  const ax = []; yearAxis(ax, x0, x1, X, mt, Hh, mb); g += ax.join("");
-  const rec = []; let best = -Infinity; hs.forEach(h => { if (h.top > best) { best = h.top; rec.push(h) } });
-  let d = ""; rec.forEach((h, i) => { const x = X(+dateOf(h)), y = Yf(h.top); d += i ? `H${x}V${y}` : `M${x} ${y}` }); d += `H${X(x1 - 3e9)}`;
-  g += `<path d="${d}V${Yf(0)}H${X(+dateOf(rec[0]))}Z" fill="${FILL}" opacity=".7"/><path d="${d}" stroke="${INK}" stroke-width="2" fill="none"/>`;
-  hs.forEach(h => { if (!rec.includes(h)) g += `<circle cx="${X(+dateOf(h))}" cy="${Yf(h.top)}" r="2.6" fill="${FAINT}"/>` });
-  const placed = [];
-  rec.forEach((h, i) => { const x = X(+dateOf(h)), y = Yf(h.top), last = i === rec.length - 1;
-    g += `<circle cx="${x}" cy="${y}" r="${last ? 5.5 : 4.5}" fill="${last ? ACC : INK}" stroke="#e9e3d7" stroke-width="1.5"/>`;
-    const t1 = h.name.length > 26 ? h.name.slice(0, 25) + "…" : h.name, t2 = elev(h.top), w = Math.max(t1.length, t2.length) * 6.1;
-    for (const dy of [-22, 16, -44]) { let lx = Math.min(Math.max(x, ml + w / 2), W - mr - w / 2); const bx = [lx - w / 2, y + dy - 10, lx + w / 2, y + dy + 14];
-      if (bx[1] < 0 || bx[3] > Hh - mb) continue;
-      if (!placed.some(q => bx[0] < q[2] && bx[2] > q[0] && bx[1] < q[3] && bx[3] > q[1])) { placed.push(bx);
-        g += `<text x="${lx}" y="${y + dy}" text-anchor="middle" font-size="11.5" font-weight="500" fill="${last ? ACC : INK}" stroke="#e9e3d7" stroke-width="3.5" paint-order="stroke">${esc(t1)}</text><text x="${lx}" y="${y + dy + 13}" text-anchor="middle" font-size="11" fill="#6b665d" stroke="#e9e3d7" stroke-width="3.5" paint-order="stroke">${esc(t2)}</text>`; break } } });
+  const pts = []; HIKES.forEach(h => (h.dayTops || []).forEach((d, k) => pts.push({h, k, t: d[0] * 1000, e: d[1]})));
+  if (!pts.length) { svg.innerHTML = T(10, 30, "No hikes yet."); frame(svg, 50); return }
+  const regs = Object.keys(REGION_COL).filter(r => HIKES.some(h => (h.region || "Unknown") === r));
+  const leg = $("topsKey"); if (leg) leg.innerHTML = regs.map(r => `<span><i style="background:${REGION_COL[r]}"></i>${r === "East & Southeast Asia" ? "Southeast Asia" : r}</span>`).join("");
+  const Hh = 400, W = frame(svg, Hh), ml = 56, mr = 12, mt = 20, mb = 24;
+  const ts = pts.map(p => p.t), x0 = Math.min(...ts) - 2e9, x1 = Math.max(...ts) + 2e9, hi = Math.max(...pts.map(p => p.e), 1) * 1.1;
+  const X = t => ml + (t - x0) / (x1 - x0) * (W - ml - mr), Yf = m => mt + (hi - Math.max(0, m)) / hi * (Hh - mt - mb); let g = "";
+  nice(0, hi * EF(), 6).forEach(v => { const y = Yf(v / EF()); g += `<path d="M${ml} ${y}H${W - mr}" stroke="#d8d0c1"/>` + T(ml - 6, y + 4, v.toLocaleString() + " " + EL(), "end") });
+  const ax = []; yearAxis(ax, x0, x1, X, mt, Hh, mb); g += ax.join("").replace(/<path[^>]*>/g, "");   // years only, no lines
+  const col = h => REGION_COL[h.region] || REGION_COL.Unknown;
+  pts.sort((a, b) => a.e - b.e).forEach(p => { const x = X(p.t).toFixed(1), y = Yf(p.e).toFixed(1), c = col(p.h);
+    g += `<path d="M${x} ${Yf(0)}V${y}" stroke="${c}" stroke-width="1.4" opacity=".75"/><circle cx="${x}" cy="${y}" r="2.8" fill="${c}"/>` });
+  g += `<path d="M${ml} ${Yf(0)}H${W - mr}" stroke="#bdb4a3"/>`;
+  // labels: each hike's top, highest first, where there's room
+  const tops = HIKES.map(h => { const d = (h.dayTops || []).reduce((a, q) => q[1] > a[1] ? q : a, [0, -1]); return {h, t: d[0] * 1000, e: d[1]} }).filter(q => q.e > 0).sort((a, b) => b.e - a.e);
+  const seen = new Set(), named = q => !/, /.test(q.h.name);   // real hike names get first pick of the space, then place names
+  tops.sort((a, b) => named(b) - named(a));
+  const placed = [], cut = tops.length > 12 ? tops.map(q => q.e).sort((a, b) => b - a)[Math.min(tops.length - 1, 40)] : 0;
+  for (const q of tops) { if (q.e < cut || placed.length >= 18 || seen.has(q.h.name)) continue; seen.add(q.h.name);
+    const x = X(q.t), y = Yf(q.e), t = `${q.h.name.length > 26 ? q.h.name.slice(0, 25) + "…" : q.h.name} · ${Math.round(q.e * EF()).toLocaleString()}`, w = t.length * 6.3;
+    // beside the dot first, then lifted or dropped with a thin leader line, where the cluster is busy
+    for (const [dx, dy] of [[6, 0], [-6, 0], [10, -16], [-10, -16], [10, 16], [-10, 16], [14, -32], [-14, -32], [14, 32], [-14, 32], [18, -48], [-18, -48], [18, 48], [-18, 48]]) {
+      const lx = x + dx, ly = y + dy, a = dx > 0 ? "start" : "end", bx = a === "start" ? [lx, ly - 13, lx + w, ly + 1] : [lx - w, ly - 13, lx, ly + 1];
+      if (bx[0] < ml || bx[2] > W - mr || bx[1] < 2 || bx[3] > Yf(0) - 4 || placed.some(r => bx[0] < r[2] && bx[2] > r[0] && bx[1] < r[3] && bx[3] > r[1])) continue;
+      placed.push(bx); if (dy) g += `<path d="M${x} ${y}L${lx} ${ly - 4}" stroke="${FAINT}" stroke-width=".8"/>`;
+      g += `<text x="${lx}" y="${ly - 3}" text-anchor="${a}" font-size="11.5" font-weight="500" fill="${INK}" stroke="#e9e3d7" stroke-width="3.5" paint-order="stroke">${esc(t)}</text>`; break } }
   svg.innerHTML = g;
-  chartTip(svg, hs.map(h => { const r = rec.indexOf(h); return {x: X(+dateOf(h)), y: Yf(h.top), open: h.id, html: hikeTip(h, r >= 0 ? (r ? `New record, ${elev(h.top - rec[r - 1].top)} above ${esc(rec[r - 1].name)}` : "Your first record") : "")} }), W, Hh);
+  chartTip(svg, pts.map(p => ({x: X(p.t), y: Yf(p.e), open: p.h.id,
+    html: `<b>${esc(p.h.name)}</b><span>${new Date(p.t).toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric", timeZone: "UTC"})}${p.h.days > 1 ? ` · day ${p.k + 1} of ${p.h.days}` : ""}</span><span>Highest point ${elev(p.e)}</span>`})), W, Hh);
 }
 
 // ---------- compare

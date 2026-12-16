@@ -122,8 +122,8 @@ A list of your hikes on the left drives three views:
 
 
 - **All hikes:** climbing rate hike by hike, with a trend line; climbing rate by altitude band (every 1,000, 3,000 or
-  5,000 ft, or 300, 1,000 or 1,500 m above sea level), year by year, one line per band; your **highest point ever**, a
-  line that steps up at each new altitude record; average heart rate hike by hike; and totals year by year. Hover any
+  5,000 ft, or 300, 1,000 or 1,500 m above sea level), year by year, one line per band; **how high, each day**, one
+  stem per hiking day up to the highest point you stood on, coloured by region, with your biggest hikes labelled; average heart rate hike by hike; and totals year by year. Hover any
   dot for the hike (name, distance, climbing, top) and click it to open the hike.
 - **One hike:** the route map (zoom with the buttons, a pinch or ⌘/Ctrl-scroll; nights are numbered; a dashed line is a
   ride or a stretch where the recording was paused) and the elevation profile, linked (hover one to see the spot on the other, with
