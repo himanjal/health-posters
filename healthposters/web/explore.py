@@ -72,7 +72,7 @@ def options_for(m, pid=None, args=None, interactive=True) -> Options:
     params = {}
     if pid and args is not None:
         params[pid] = {k[2:]: v for k, v in args.items() if k.startswith("p.")}
-    return Options(units=o.get("units", "imperial"), person=o.get("person", ""), chapters=[tuple(c) for c in o.get("chapters", [])],
+    return Options(units=o.get("units") or "imperial", person=o.get("person", ""), chapters=[tuple(c) for c in o.get("chapters", [])],
                    events=[tuple(e) for e in o.get("events", [])], params=params, interactive=interactive)
 
 

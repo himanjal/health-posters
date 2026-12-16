@@ -14,6 +14,7 @@ A page for every hiking workout with a GPS route (**Your hikes →** on the resu
 
 ### New in this version
 - **How I walk**, a new poster: your walking speed over the years, how long your stride is, how steady and even your steps are, how fast you climb stairs, and your heart rate on walks at your usual pace, each with how it has changed since your first year. It uses the walking measures your iPhone records on its own while it's in your pocket.
+- **A new home page:** drop your export and watch a bar fill as it is read. It asks only for your name, and that is optional: your home country and units are worked out from your data, and you can change them on the results page.
 - **Year wrapped** now shows how each number compares with the year before. For the year you're in, it compares the same dates of last year, so an unfinished year doesn't look like a drop.
 
 If you loaded your export with an older version, delete it on the results page and load it again to see your hikes and the new walking poster.

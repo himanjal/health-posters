@@ -39,7 +39,7 @@ def register(app, job_dir, meta, save_meta):
             reason = ("This export was read by an older version of the app, before hikes kept their times. Delete it on the results page and load the export again."
                       if hiking and all(t.t is None for t in hiking) else
                       "No hiking workouts with a GPS route in this export.")
-        units = (m.get("options") or {}).get("units", "imperial")
+        units = (m.get("options") or {}).get("units") or "imperial"
         return jsonify({"units": units, "hikes": [HK.summary(h, names) for h in hs], "reason": reason, "name": m.get("name", "")})
 
     @app.get("/jobs/<jid>/api/hikes/<hid>")
