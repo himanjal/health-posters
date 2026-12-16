@@ -76,7 +76,7 @@ def test_all_core_posters(which, request):
         expected |= {"light_paintings", "heart_clock", "travel_arcs"}
     expected |= {"day_by_country", "sleep_by_country", "steps_barcode", "fitness", "nights", "tree_rings", "sleep_stages", "workouts", "records", "relations"}
     if which == "apple":
-        expected |= {"week_clock", "rings"}
+        expected |= {"week_clock", "rings", "walking"}
     for pid in expected:
         assert cat[pid]["available"], (pid, cat[pid]["reason"])
     pages = generate(d, Options(person="Test"))
