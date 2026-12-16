@@ -35,10 +35,17 @@ h1{font-size:clamp(38px,5.4vw,60px);line-height:1.02;letter-spacing:-.03em;margi
 .fan img:nth-child(1){left:2%;top:40px;transform:rotate(-8deg)}
 .fan img:nth-child(2){left:50%;top:0;transform:translateX(-50%);z-index:2}
 .fan img:nth-child(3){right:2%;top:40px;transform:rotate(8deg)}
-.private{display:flex;gap:14px;align-items:flex-start;background:var(--ink);color:#fff;border-radius:16px;padding:22px 24px;margin:0 0 64px}
-.private svg{width:30px;height:30px;flex:none;margin-top:2px}
+.glass-wrap{position:relative;margin:0 0 64px;isolation:isolate}
+.glass-wrap::before,.glass-wrap::after{content:"";position:absolute;z-index:-1;border-radius:50%;filter:blur(38px);opacity:.55}
+.glass-wrap::before{width:300px;height:150px;left:6%;top:-24px;background:#E9895F}
+.glass-wrap::after{width:340px;height:160px;right:8%;bottom:-30px;background:#7FA88F}
+.private{display:flex;gap:16px;align-items:flex-start;color:var(--ink);border-radius:20px;padding:24px 26px;
+  background:rgba(255,255,255,.42);border:1px solid rgba(255,255,255,.75);
+  -webkit-backdrop-filter:blur(18px) saturate(1.4);backdrop-filter:blur(18px) saturate(1.4);
+  box-shadow:0 10px 34px rgba(31,42,38,.10),inset 0 1px 0 rgba(255,255,255,.8)}
+.private svg{width:30px;height:30px;flex:none;margin-top:2px;color:var(--acc)}
 .private b{display:block;font-size:20px;margin-bottom:4px}
-.private span{opacity:.85}
+.private span{color:var(--sub)}
 h2{font-size:30px;letter-spacing:-.02em;margin:0 0 8px}
 .sec{margin:0 0 64px}
 .sec>p.sub{color:var(--sub);margin:0 0 22px}
@@ -106,10 +113,10 @@ footer a{color:var(--sub)}
   </div>
 </section>
 
-<div class="private">
+<div class="glass-wrap"><div class="private">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10.5" width="16" height="10" rx="2.2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>
   <div><b>Your data stays on your computer.</b><span>The app does all its work on your computer and never uploads your export. There’s no account, nothing to sign in to, and no server that sees your data.</span></div>
-</div>
+</div></div>
 
 <section class="sec" id="install">
   <h2>Install in a minute</h2>
