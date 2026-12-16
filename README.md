@@ -122,13 +122,27 @@ A list of your hikes on the left drives three views:
 
 
 - **All hikes:** climbing rate hike by hike, with a trend line; climbing rate by altitude band (every 1,000, 3,000 or
-  5,000 ft, or 300, 1,000 or 1,500 m), one line per year; average heart rate hike by hike; and totals year by year.
+  5,000 ft, or 300, 1,000 or 1,500 m above sea level), year by year, one line per band; your **highest point ever**, a
+  line that steps up at each new altitude record; average heart rate hike by hike; and totals year by year. Hover any
+  dot for the hike (name, distance, climbing, top) and click it to open the hike.
 - **One hike:** the route map (zoom with the buttons, a pinch or ⌘/Ctrl-scroll; nights are numbered; a dashed line is a
   ride or a stretch where the recording was paused) and the elevation profile, linked (hover one to see the spot on the other, with
   distance, time, elevation, heart rate, pace and grade), mile or kilometre splits, heart-rate zones, time going up
-  against time coming down and, for a trek, each day with where you slept. **Rename** a hike to give it a name.
+  against time coming down and, for a trek, each day with where you slept. Hover the profile for the distance and height
+  at that spot; **drag across it** to measure a stretch (distance, climbing up and down, average grade, moving time),
+  which is also drawn on the map. Summits and passes on the way are marked on the map and the profile with their
+  heights, and the header gives the national park, state or province, country and trailhead. **Rename** a hike to give
+  it your own name.
 - **Compare:** tick hikes to compare them. Elevation gained against hours moving puts every hike on one graph, and you
   can compare going up with coming down. Walks of the same route are marked ×N: one click compares them all, mile by mile.
+
+Hikes are **named** from map data that comes with the app, so your routes are never sent anywhere: the summit or
+mountain pass at the hike's high point (a summit counts when the route passes within 150 m of it, or within 500 m once
+the route reaches its height), else the trail or trailhead it started from, else "Near" the closest summit. A trek is
+named for a famous route it follows ("Annapurna Base Camp", "W Circuit") or its highest pass ("Trek over Kongma La").
+Walks of the same hike share a name. The data is ~850,000 named summits, passes, volcanoes and trails and ~7,000
+national parks from [Overture Maps](https://overturemaps.org) (© OpenStreetMap contributors, ODbL), and states and
+provinces from Natural Earth; see `healthposters/data/PLACES_LICENSE.md`. `packaging/build_places.py` rebuilds it.
 
 Recordings are joined into whole hikes. A recording that starts within 2 hours and 300 m of where the last one
 stopped is the same outing (an accidental stop). One that starts within 36 hours and 1 km of the last finish

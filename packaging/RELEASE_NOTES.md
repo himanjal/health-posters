@@ -10,6 +10,11 @@ A page for every hiking workout with a GPS route (**Your hikes →** on the resu
 - Multi-day treks are put together from their recordings, including workouts paused overnight, accidental stops and transfers between days. If one is wrong, join or split it by hand.
 - Climbing uses your watch's barometer where it saved a figure, the same number Apple Fitness shows.
 
+### New in this version
+- **Hikes have real names**: the summit or pass you reached, the trail you took, or the trek you did ("Cascade Pass", "Everest Base Camp"), from map data built into the app. Nothing is looked up online. Each hike also shows its national park, state or province and country, and summits and passes are marked on the map and profile with their heights.
+- **Measure any stretch**: hover the elevation profile for the distance and height at that point, or drag across it to see the distance, climbing up and down, and time for that part.
+- **All hikes**: a new *Highest point ever* chart shows how your altitude record grew; climbing rate by altitude now shows each height band over the years; hover any dot for the hike's name, distance and climbing.
+
 If you loaded your export with an older version, delete it on the results page and load it again to see your hikes.
 
 ### Mac (Apple Silicon: M1 or newer)
