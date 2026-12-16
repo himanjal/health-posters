@@ -40,6 +40,7 @@ four-year sample with travel, a running habit, an injury and a half marathon.
 | **Inside the night** | The tide of sleep stages through a typical night, and the deep/core/REM mix month by month | 20+ nights with stages |
 | **Every workout** | Every workout as a star: day of the year × time of day, sized by duration or energy, coloured by kind | 10+ workouts |
 | **The fitness line** | One 0–100 fitness score over time (see below), with your moments marked and a braid of the measures behind it. Settings: smoothing window, the weight of each measure | 2+ fitness measures, 60+ scored days |
+| **How I walk** | Walking speed day by day against the range common for healthy adults, with your fastest and slowest months; cards for step length, double support, steadiness, uneven steps, stair speed and walking heart rate at your usual pace, each with its change since your first year; and every day's walking speed as a calendar strip | 60+ days of iPhone walking speed (Apple Health) |
 | **The shape of my day** | A 24-hour radial clock of typical heart rate at each time of day, one loop per chapter/year | Intraday heart rate (Apple Watch) |
 | **A thousand nights** | Every night as one line from falling asleep to waking, a column per year. Colour by length, sleep stages, weekday or place | 30+ nights |
 | **Light paintings** | Every GPS route traced as a glowing line on black (hikes if you have 12+, otherwise all activities) | 4+ GPS activities |

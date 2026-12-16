@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 from .base import REGISTRY, Options
-from . import core, more, fitness, rhythms, activity  # noqa: F401  (registers the posters)
+from . import core, more, fitness, rhythms, activity, walking  # noqa: F401  (registers the posters)
 
 # The order posters appear in (results page, downloads, dashboard): the most striking first,
 # the year-by-year "wrapped" pages last. A poster not listed here goes just before "wrapped".
 ORDER = ["steps_by_country", "day_by_country", "steps_barcode", "travel_arcs", "sleep_by_country", "sleep_stages",
-         "workouts", "fitness", "heart_clock",
+         "workouts", "fitness", "walking", "heart_clock",
          "nights", "light_paintings", "week_clock", "tree_rings", "resting_hr", "calendar", "rings", "records",
          "relations", "chapters", "wrapped"]
 

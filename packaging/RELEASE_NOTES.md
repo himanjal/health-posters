@@ -9,13 +9,13 @@ A page for every hiking workout with a GPS route (**Your hikes →** on the resu
 - **Compare:** elevation gained against time for any hikes you tick; hikes you've done more than once are marked ×N, even when you went further one time.
 - Multi-day treks are put together from their recordings, including workouts paused overnight, accidental stops and transfers between days. If one is wrong, join or split it by hand.
 - Climbing uses your watch's barometer where it saved a figure, the same number Apple Fitness shows.
+- Hikes have real names: the trek you did ("Manaslu Circuit", "Three Passes"), the trail you took, or the summit or pass you reached, from map data built into the app (nothing is looked up online), or else where the hike was ("Himachal Pradesh, India").
+- Hover the elevation profile for the height at any point, or drag across it to measure a stretch.
 
 ### New in this version
-- **Hikes have real names**: the trek you did ("Manaslu Circuit", "Three Passes", "O Circuit"), the trail you took, or the summit or pass you reached, from map data built into the app. Nothing is looked up online. When the map isn't sure, the hike is named for where it was ("Himachal Pradesh, India"). Each hike also shows its national park, state or province and country, and summits and passes are marked on the map and profile with their heights.
-- **Measure any stretch**: hover the elevation profile for the distance and height at that point, or drag across it to see the distance, climbing up and down, and time for that part.
-- **All hikes**: a new *How high, each day* chart shows the highest point of every hiking day, coloured by region, with your biggest hikes labelled; climbing rate by altitude now shows each height band over the years; hover any dot for the hike's name, distance and climbing.
+- **How I walk**, a new poster: your walking speed over the years, how long your stride is, how steady and even your steps are, how fast you climb stairs, and your heart rate on walks at your usual pace, each with how it has changed since your first year. It uses the walking measures your iPhone records on its own while it's in your pocket.
 
-If you loaded your export with an older version, delete it on the results page and load it again to see your hikes.
+If you loaded your export with an older version, delete it on the results page and load it again to see your hikes and the new walking poster.
 
 ### Mac (Apple Silicon: M1 or newer)
 1. Download **HealthPosters-Mac.zip** below and double-click it to unzip. Drag **Health Posters** into your Applications folder.

@@ -289,8 +289,8 @@ def Workouts_render(data):
 def test_poster_order_and_fitness_trend(apple):
     from healthposters.posters import ordered
     ids = [pid for pid, _ in ordered()]
-    assert ids[:9] == ["steps_by_country", "day_by_country", "steps_barcode", "travel_arcs", "sleep_by_country",
-                       "sleep_stages", "workouts", "fitness", "heart_clock"]
+    assert ids[:10] == ["steps_by_country", "day_by_country", "steps_barcode", "travel_arcs", "sleep_by_country",
+                        "sleep_stages", "workouts", "fitness", "walking", "heart_clock"]
     assert ids[-1] == "wrapped"
     slugs = [s for s, _ in generate(apple, Options())]
     assert slugs.index("steps-by-country") < slugs.index("fitness-line") and slugs[-1].startswith("wrapped")

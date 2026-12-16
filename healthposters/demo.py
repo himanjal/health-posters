@@ -132,6 +132,7 @@ def make_demo(path: str, seed: int = 7) -> str:
         trek[dd] = [(la + .04, lo + .12, e - 250) for la, lo, e in trek[dd]]
     hike_n = 0
     trnd = random.Random(seed + 1)   # the timed hikes draw from their own stream, leaving the rest as it was
+    wrnd = random.Random(seed + 2)   # walking measures (gait, stairs) too
     prev_tz = HOME[0]
     jet = 0.0
     for i in range(days):
@@ -201,6 +202,19 @@ def make_demo(path: str, seed: int = 7) -> str:
         recs.append(f'<Record type="HKQuantityTypeIdentifierHeartRateVariabilitySDNN" sourceName="{W}" unit="ms" startDate="{_ts(ldt(3))}" endDate="{_ts(ldt(3))}" value="{max(12, hrv):.1f}"/>')
         recs.append(f'<Record type="HKQuantityTypeIdentifierWalkingHeartRateAverage" sourceName="{W}" unit="count/min" startDate="{_ts(ldt(15))}" endDate="{_ts(ldt(15))}" value="{rhr + 38 + rnd.gauss(0, 3):.0f}"/>')
         recs.append(f'<Record type="HKQuantityTypeIdentifierWalkingSpeed" sourceName="{P}" unit="km/hr" startDate="{_ts(ldt(12))}" endDate="{_ts(ldt(12))}" value="{4.7 + 0.35 * fit + rnd.gauss(0, 0.15):.2f}"/>')
+        # the iPhone's walking measures: stride and balance get better as Alex gets fitter, worse while injured
+        hurt = 1.0 if injured else 0.0
+        for h in (9, 13, 18):
+            st = ldt(h, wrnd.randint(0, 50))
+            recs.append(f'<Record type="HKQuantityTypeIdentifierWalkingStepLength" sourceName="{P}" unit="in" startDate="{_ts(st)}" endDate="{_ts(st)}" value="{26.2 + 1.4 * fit - 1.6 * hurt + wrnd.gauss(0, 0.8):.1f}"/>')
+            recs.append(f'<Record type="HKQuantityTypeIdentifierWalkingDoubleSupportPercentage" sourceName="{P}" unit="%" startDate="{_ts(st)}" endDate="{_ts(st)}" value="{0.315 - 0.012 * fit + 0.025 * hurt + wrnd.gauss(0, 0.012):.3f}"/>')
+            asym = max(0.0, wrnd.gauss(0.06 + 0.12 * hurt, 0.05)) if wrnd.random() < 0.25 + 0.5 * hurt else 0.0
+            recs.append(f'<Record type="HKQuantityTypeIdentifierWalkingAsymmetryPercentage" sourceName="{P}" unit="%" startDate="{_ts(st)}" endDate="{_ts(st)}" value="{asym:.3f}"/>')
+        if wrnd.random() < 0.3:
+            for typ, base in (("StairAscentSpeed", 1.0), ("StairDescentSpeed", 1.05)):
+                recs.append(f'<Record type="HKQuantityTypeIdentifier{typ}" sourceName="{P}" unit="ft/s" startDate="{_ts(ldt(8))}" endDate="{_ts(ldt(8))}" value="{base + 0.12 * fit - 0.15 * hurt + wrnd.gauss(0, 0.08):.2f}"/>')
+        if d.weekday() == 0:
+            recs.append(f'<Record type="HKQuantityTypeIdentifierAppleWalkingSteadiness" sourceName="{P}" unit="%" startDate="{_ts(ldt(0))}" endDate="{_ts(ldt(0))}" value="{min(1, 0.86 + 0.06 * fit - 0.12 * hurt + wrnd.gauss(0, 0.015)):.3f}"/>')
         recs.append(f'<Record type="HKQuantityTypeIdentifierRespiratoryRate" sourceName="{W}" unit="count/min" startDate="{_ts(ldt(3))}" endDate="{_ts(ldt(3))}" value="{rnd.gauss(14.5, 0.6):.1f}"/>')
         recs.append(f'<Record type="HKQuantityTypeIdentifierOxygenSaturation" sourceName="{W}" unit="%" startDate="{_ts(ldt(3))}" endDate="{_ts(ldt(3))}" value="{min(1, rnd.gauss(0.965 - (0.03 if where == "Nepal" else 0), 0.01)):.3f}"/>')
         if i % 9 == 0 or (running and i % 5 == 0):

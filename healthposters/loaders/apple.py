@@ -37,6 +37,12 @@ MEAN_TYPES = {
     "HKQuantityTypeIdentifierHeartRateVariabilitySDNN": "hrv",
     "HKQuantityTypeIdentifierVO2Max": "vo2",
     "HKQuantityTypeIdentifierWalkingSpeed": "walk_speed_kmh",
+    "HKQuantityTypeIdentifierWalkingStepLength": "step_len_cm",
+    "HKQuantityTypeIdentifierWalkingDoubleSupportPercentage": "double_support_pct",
+    "HKQuantityTypeIdentifierWalkingAsymmetryPercentage": "asymmetry_pct",
+    "HKQuantityTypeIdentifierAppleWalkingSteadiness": "steadiness_pct",
+    "HKQuantityTypeIdentifierStairAscentSpeed": "stair_up_ms",
+    "HKQuantityTypeIdentifierStairDescentSpeed": "stair_down_ms",
     "HKQuantityTypeIdentifierBodyMass": "weight_kg",
     "HKQuantityTypeIdentifierWalkingHeartRateAverage": "walking_hr",
     "HKQuantityTypeIdentifierHeartRateRecoveryOneMinute": "hr_recovery",
@@ -53,6 +59,9 @@ UNIT_FIX = {  # convert to canonical units
     ("weight_kg", "lb"): 0.45359237, ("active_kcal", "kJ"): 1 / 4.184,
     ("exercise_min", "hr"): 60, ("exercise_min", "s"): 1 / 60, ("stand_min", "hr"): 60, ("stand_min", "s"): 1 / 60,
     ("daylight_min", "hr"): 60, ("daylight_min", "s"): 1 / 60,
+    ("step_len_cm", "in"): 2.54, ("step_len_cm", "m"): 100, ("step_len_cm", "ft"): 30.48,
+    ("double_support_pct", "%"): 100, ("asymmetry_pct", "%"): 100, ("steadiness_pct", "%"): 100,   # Apple stores these as 0–1
+    ("stair_up_ms", "ft/s"): 0.3048, ("stair_down_ms", "ft/s"): 0.3048,
 }
 STEPS = "HKQuantityTypeIdentifierStepCount"
 STAND = "HKCategoryTypeIdentifierAppleStandHour"
