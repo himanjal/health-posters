@@ -296,11 +296,11 @@ def register(app, job_dir, meta):
 
 EXPLORE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Explore · {{ m.get('name','export') }}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" rel="stylesheet">
+<link href="/static/fonts/dmsans.css" rel="stylesheet">
 <link rel="stylesheet" href="{{ url_for('asset', name='explore.css') }}?v={{ version }}"></head>
 <body data-job="{{ jid }}" data-can-export="{{ 1 if pw[0] else 0 }}">
 <header class="top"><a href="/jobs/{{jid}}" class="back">← Posters &amp; settings</a>{% if (m.get('summary') or {}).get('tracks') %}<a href="/jobs/{{jid}}/hikes" class="back">Hikes</a>{% endif %}<b class="name">{{ m.get('name','Your export') }}</b><span class="spacer"></span>
-<span id="scope" class="scope" aria-live="polite"></span><button id="reset" class="ghost" type="button">Clear filters</button></header>
+<span class="private" title="Your data is read and shown on this computer and never uploaded"><svg class="lock" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7.5" rx="1.6" fill="currentColor"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>On this computer only</span><span id="scope" class="scope" aria-live="polite"></span><button id="reset" class="ghost" type="button">Clear filters</button></header>
 <div class="layout">
 <nav id="views" class="views" aria-label="Views"></nav>
 <main class="main">

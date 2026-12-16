@@ -247,6 +247,8 @@ def test_upload_folder_files_and_required_fields(apple, tmp_path, monkeypatch):
     assert 'id="drop"' in page and 'name="path"' not in page
     assert 'id="person" name="person"' in page and "required" not in page.split('id="person"')[1].split(">")[0]
     assert 'id="bars"' in page and page.count("/static/home/") >= 4
+    assert "googleapis" not in page and "gstatic" not in page and "never leaves this computer" in page
+    assert c.get("/static/fonts/dmsans-latin.woff2").status_code == 200
     z = zipfile.ZipFile(apple)
     members = {n: z.read(n) for n in z.namelist() if not n.endswith("/")}
 
@@ -304,3 +306,10 @@ def test_wrapped_compares_with_the_year_before(apple):
     assert "vs 2024" in last and ("▲" in last or "▼" in last or "same as 2024" in last)
     # 2025 isn't over, so it is compared with the same dates of 2024, and says so
     assert "over the same dates (1 Jan – 14 May)" in last
+
+
+def test_poster_files_need_no_internet():
+    """Poster files embed their font, so opening or rendering one never contacts another site."""
+    from healthposters.render import standalone
+    html = standalone("<div class='poster'>x</div>")
+    assert "googleapis" not in html and "gstatic" not in html and "data:font/woff2;base64," in html

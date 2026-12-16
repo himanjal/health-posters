@@ -363,8 +363,11 @@ render a PDF and PNG, and drive the web app and the dashboard API from upload to
 
 ## Privacy
 
-All processing happens locally. The app makes no network requests apart from loading
-the DM Sans web font for previews. Your export and posters stay in `~/.healthposters`
+Your health data never leaves your computer. The app reads the export, draws the posters and serves the
+dashboard from your own machine; there is no server, account or cloud copy. Fonts, country borders and place
+names are bundled, so it works with no internet connection, and poster files embed their font. The only
+request the app ever makes is a check for a newer version on GitHub, which carries none of your data
+(set `HEALTHPOSTERS_NO_UPDATE_CHECK=1` to turn it off). Your exports and posters stay in `~/.healthposters`
 until you delete them.
 
 ## License

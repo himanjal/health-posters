@@ -5,12 +5,26 @@ PDF/PNG use Playwright's headless Chromium (``pip install playwright`` then
 """
 from __future__ import annotations
 
+import base64
 import os
 
 from .posters.base import H, W
 
-FONT_LINK = ('<link rel="preconnect" href="https://fonts.googleapis.com">'
-             '<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" rel="stylesheet">')
+_FONTS = os.path.join(os.path.dirname(__file__), "web", "static", "fonts")
+
+
+def _font_css() -> str:
+    """DM Sans inlined as data URLs, so a poster file (and its PDF/PNG render) needs no internet."""
+    with open(os.path.join(_FONTS, "dmsans.css"), encoding="utf-8") as f:
+        css = f.read()
+    for name in ("dmsans-latin.woff2", "dmsans-latin-ext.woff2"):
+        with open(os.path.join(_FONTS, name), "rb") as f:
+            data = base64.b64encode(f.read()).decode("ascii")
+        css = css.replace(f"/static/fonts/{name}", f"data:font/woff2;base64,{data}")
+    return css
+
+
+FONT_LINK = f"<style>{_font_css()}</style>"
 
 
 def standalone(fragment: str, title: str = "Poster") -> str:

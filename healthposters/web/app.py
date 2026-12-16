@@ -364,6 +364,7 @@ button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}@media(max-width:800px){.two{grid-template-columns:1fr}}
 .warn{background:#FFF4E5;border:1px solid #F0C27B;border-radius:8px;padding:10px 12px;font-size:14px}
 ul.clean{list-style:none;padding:0;margin:0}ul.clean li{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.private{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;font-weight:600;color:#2F6B55}.private .lock{flex:none}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 """
 
@@ -372,7 +373,12 @@ HOME_CSS = """
 .hero{display:grid;grid-template-columns:minmax(0,460px) minmax(0,1fr);gap:40px;align-items:center}
 @media(max-width:980px){.hero{grid-template-columns:1fr}.fan{display:none}}
 .pill{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;color:#2F6B55;background:#E2EBE4;padding:4px 12px;border-radius:20px}
-.pill i{width:7px;height:7px;border-radius:50%;background:#2F6B55}
+.pill i{width:7px;height:7px;border-radius:50%;background:#2F6B55}.pill .lock,.private .lock{width:13px;height:13px;flex:none}
+.promise{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:34px;padding:22px;border-radius:14px;background:#E2EBE4;color:#1F3D33}
+@media(max-width:800px){.promise{grid-template-columns:1fr}}
+.promise h2{grid-column:1/-1;margin:0 0 2px;font-size:20px;display:flex;align-items:center;gap:8px}.promise h2 .lock{width:18px;height:18px}
+.promise div b{display:block;font-size:15px;margin-bottom:3px}.promise div{font-size:14px;line-height:1.45;color:#35554A}
+.promise code{font-size:12.5px;background:rgba(255,255,255,.6);padding:1px 5px;border-radius:4px}
 .home h1{font-size:60px;letter-spacing:-.04em;margin:16px 0 10px;line-height:1}
 .lede{font-size:18px;color:var(--sub);margin:0 0 22px;line-height:1.45}
 .drop.strip{padding:0;overflow:hidden;gap:0;background:#FBF8F2;border:1.5px dashed #CFC6B4;margin:0 0 14px}
@@ -423,19 +429,19 @@ OPTIONS_FORM = """
 """
 
 INDEX = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Health Posters</title>
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"><style>""" + BASE_CSS + HOME_CSS + """</style></head><body><div class="w home">
+<link href="/static/fonts/dmsans.css" rel="stylesheet"><style>""" + BASE_CSS + HOME_CSS + """</style></head><body><div class="w home">
 {% if update %}<p class="card note"><b>A new version ({{ update.version }}) is available.</b><span class="muted" style="flex:1">You have {{ version }}. Download it, then replace the old app.</span><a class="btn acc" href="{{ update.url }}" target="_blank" rel="noopener">Download</a></p>{% endif %}
 {% if request.args.get('error') %}<p class="warn">{{ request.args.get('error') }}</p>{% endif %}
 {% if not pw[0] %}<p class="warn">Previews work, but PDF and PNG downloads need Playwright: <code>pip install playwright &amp;&amp; playwright install chromium</code></p>{% endif %}
 <div class="hero">
 <form method="post" action="/jobs" enctype="multipart/form-data" novalidate class="pitch">
-<span class="pill"><i></i>Stays on this computer</span>
+<span class="pill"><svg class="lock" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7.5" rx="1.6" fill="currentColor"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>Private: your data never leaves this computer</span>
 <h1>Health Posters</h1>
-<p class="lede">Drop in an Apple Health or Garmin export and get a stack of print-ready posters, and a dashboard to explore them.</p>
+<p class="lede">Drop in an Apple Health or Garmin export and get a stack of print-ready posters, and a dashboard to explore them. It all happens right here: nothing is uploaded, ever.</p>
 <div id="drop" class="drop strip" tabindex="0" role="button" aria-describedby="drophelp">
 <svg id="bars" viewBox="0 0 600 84" preserveAspectRatio="none" aria-hidden="true"></svg>
 <div class="drop-in"><b id="dropmsg">Drop your export here</b>
-<span id="drophelp" class="muted">export.zip from Apple Health or Garmin · or choose a <u>file</u> or <a href="#" id="pickdir" style="color:inherit">folder</a></span></div>
+<span id="drophelp" class="muted">export.zip from Apple Health or Garmin · or choose a <u>file</u> or <a href="#" id="pickdir" style="color:inherit">folder</a><br>It is read right here and never uploaded.</span></div>
 <input type="file" id="export" name="export" accept=".zip,.xml,.gpx,.json,.fit" multiple hidden>
 <input type="file" id="exportdir" webkitdirectory multiple hidden>
 </div>
@@ -454,6 +460,11 @@ INDEX = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name
 </div>
 <div class="tags"><span>The week, hour by hour</span><span>Every workout</span><span>How I walk</span><span>Year wrapped</span><span>+ {{ n_posters - 4 }} more</span></div>
 </div></div>
+<section class="promise" aria-labelledby="promise-h"><h2 id="promise-h"><svg class="lock" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7.5" rx="1.6" fill="currentColor"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>Your health data stays on this computer</h2>
+<div><b>Never uploaded</b>The app reads your export and draws every poster here, on your own computer. There is no server, no account and no cloud copy, so nobody else ever sees it.</div>
+<div><b>Works with Wi‑Fi off</b>Fonts, country borders and place names are all built in. The only thing the app ever asks the internet is whether a newer version is out, and that question carries none of your data.</div>
+<div><b>Yours to delete</b>Exports and posters live in one folder on this computer (<code>~/.healthposters</code>). Delete any of them from the app whenever you like.</div>
+</section>
 {% if jobs %}<h2>Your exports</h2><ul class="clean exports">{% for jid,m in jobs %}<li><a href="/jobs/{{jid}}">{{ m.get('name','export') }}</a><span class="muted">{{ (m.get('summary') or {}).get('first_day','') }} – {{ (m.get('summary') or {}).get('last_day','') }}{% if m.get('status') != 'ready' %} · {{ m.get('status') }}{% endif %}</span></li>{% endfor %}</ul>{% endif %}
 <p class="foot">v{{version}}{% if not update %} · up to date{% endif %} · the pictures above are made from sample data</p>
 </div>
@@ -630,11 +641,12 @@ const h=decodeURIComponent((location.hash.match(/poster=([^&]+)/)||[])[1]||'');i
 
 
 JOB = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your posters</title>
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet"><style>""" + BASE_CSS + """</style></head><body><div class="w">
+<link href="/static/fonts/dmsans.css" rel="stylesheet"><style>""" + BASE_CSS + """</style></head><body><div class="w">
 <p><a href="/">← All exports</a></p><h1>{{ m.get('name','Your export') }}</h1>
+<p class="private" style="margin:-8px 0 14px"><svg class="lock" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7.5" rx="1.6" fill="currentColor"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>Only on this computer: this export and its posters are never uploaded.</p>
 {% if m.status in ('loading','building') %}
 <div class="card loading"><svg id="bars" viewBox="0 0 600 84" preserveAspectRatio="none" aria-hidden="true"></svg>
-<p style="margin:14px 0 2px"><b id="msg">{{ m.message }}</b> <span class="muted" id="pct"></span></p><p class="muted" style="margin:0">Big Apple exports take a minute or two. Nothing leaves this computer.</p></div>
+<p style="margin:14px 0 2px"><b id="msg">{{ m.message }}</b> <span class="muted" id="pct"></span></p><p class="muted" style="margin:0">Big Apple exports take a minute or two. It all runs on this computer: nothing is uploaded.</p></div>
 <script>""" + STRIP_JS + """{const D={{ strip|tojson }},svg=document.getElementById('bars');drawStrip(svg,D,{{ m.progress or 0 }});
 const t=setInterval(async()=>{try{const r=await fetch('/jobs/{{jid}}/status');const s=await r.json();document.getElementById('msg').textContent=s.message||'';
 drawStrip(svg,D,s.progress||0);document.getElementById('pct').textContent=s.progress?Math.round(s.progress*100)+'%':'';
