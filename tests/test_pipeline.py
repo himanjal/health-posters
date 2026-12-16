@@ -275,3 +275,14 @@ def test_upload_folder_files_and_required_fields(apple, tmp_path, monkeypatch):
         from healthposters.web.explore import load_job_data
         data = load_job_data(jid, webapp._job_dir, webapp._meta)
         assert len(data.tracks) == 8          # route files found either way
+
+
+def test_wrapped_compares_with_the_year_before(apple):
+    from healthposters.posters import render_one
+    d = load(apple)                                  # 2024 in full, then 2025 up to mid-May
+    pages = dict(render_one(d, Options(), "wrapped"))
+    first, last = pages["wrapped-2024"], pages["wrapped-2025"]
+    assert "vs 2023" not in first and "against" not in first      # nothing before 2024 to compare with
+    assert "vs 2024" in last and ("▲" in last or "▼" in last or "same as 2024" in last)
+    # 2025 isn't over, so it is compared with the same dates of 2024, and says so
+    assert "over the same dates (1 Jan – 14 May)" in last

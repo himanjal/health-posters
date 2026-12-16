@@ -52,7 +52,7 @@ four-year sample with travel, a running habit, an injury and a half marathon.
 | **Personal bests** | Records and streaks: biggest day, longest streak, calmest heart, longest night, most workouts in a week, highest point, biggest climb and more | 4+ records |
 | **What moves together** | A matrix of which measures rise and fall together, plus a close look at any pair (raw, or vs your own normal; with a lag of 0–2 days) | 3+ measures with 30+ days |
 | **Chapters / years side by side** | Medians of steps, resting HR, HRV, sleep, walking speed, VO2 max, flights and distance across periods you choose (default: your last three years) | Two periods with data |
-| **Year wrapped** | One page per year: steps, biggest day, climbing, highest point, countries, distance, calmest month, typical night, and the year as a bar strip | A year with 120+ days of steps |
+| **Year wrapped** | One page per year: steps, biggest day, climbing, highest point, countries, distance, calmest month, typical night (each against the year before, over the same dates while a year is still going), and the year as a bar strip | A year with 120+ days of steps |
 
 Posters appear in this order. A poster whose data is missing is skipped, and the app tells you why.
 

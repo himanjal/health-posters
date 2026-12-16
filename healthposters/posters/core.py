@@ -73,17 +73,67 @@ class Calendar(Poster):
 
 
 # ---------------------------------------------------------------- wrapped
-def _tile(label, value, note, bg, fg="#FFFFFF"):
+def _tile(label, value, note, bg, fg="#FFFFFF", delta=""):
+    pill = ""
+    if delta:
+        shade = "rgba(255,255,255,0.18)" if fg == "#FFFFFF" else "rgba(31,42,38,0.07)"
+        pill = (f'<span style="margin-left:auto;font-size:10.5px;font-weight:600;padding:2px 8px;border-radius:10px;'
+                f'background:{shade};white-space:nowrap">{delta}</span>')
     return (f'<div style="background:{bg};color:{fg};border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:4px">'
-            f'<span style="font-size:11px;opacity:0.85">{label}</span><span style="font-size:38px;font-weight:700;letter-spacing:-0.03em;line-height:1">{value}</span>'
+            f'<span style="display:flex;align-items:center;gap:8px"><span style="font-size:11px;opacity:0.85">{label}</span>{pill}</span>'
+            f'<span style="font-size:38px;font-weight:700;letter-spacing:-0.03em;line-height:1">{value}</span>'
             f'<span style="font-size:10px;opacity:0.85;line-height:1.3">{note}</span></div>')
+
+
+def _year_stats(data, y, P, upto=None):
+    """The headline numbers for one year, optionally only from 1 Jan up to ``upto`` (a day of the year),
+    so a year still in progress can be compared with the same stretch of the year before."""
+    keep = lambda idx: (idx.year == y) & ((idx.dayofyear <= upto) if upto else True)
+    D = data.daily[keep(data.daily.index)]
+    Py = P[keep(P.index)]
+    st = D.steps.dropna() if "steps" in D else pd.Series(dtype=float)
+    out = {"steps": st.sum() if len(st) else None, "steps_avg": st.mean() if len(st) else None,
+           "best": st.max() if len(st) else None, "best_day": st.idxmax() if len(st) else None, "st": st, "Py": Py}
+    tr = [t for t in data.tracks if t.date.year == y and (not upto or t.date.timetuple().tm_yday <= upto)]
+    asc = np.nansum([t.ascent_m for t in tr]) if tr else np.nan
+    out["climb"] = asc if np.isfinite(asc) and asc > 0 else None
+    out["n_tracks"] = len(tr)
+    tops = [(np.nanmax(t.ele), t) for t in tr if t.ele is not None and np.isfinite(t.ele).any()]
+    out["top"] = max(tops, key=lambda x: x[0]) if tops else None
+    ctry = Py.country.dropna() if "country" in Py else pd.Series(dtype=object)
+    out["countries"] = ctry.nunique() if len(ctry) else None
+    out["dist"] = D.distance_km.sum() if "distance_km" in D and D.distance_km.notna().sum() > 30 else None
+    m = D.rhr.resample("MS").median().dropna() if "rhr" in D and D.rhr.notna().sum() > 30 else pd.Series(dtype=float)
+    out["calm"] = (m.min(), m.idxmin()) if len(m) else None
+    ny = data.nights[(data.nights.index.year == y) & ((data.nights.index.dayofyear <= upto) if upto else True)] if not data.nights.empty else []
+    out["night"] = (ny.asleep_h.median(), len(ny)) if len(ny) >= 20 else None
+    out["vo2"] = D.vo2.median() if "vo2" in D and D.vo2.notna().sum() >= 3 else None
+    return out
+
+
+def _vs(now, before, py, kind="pct", fmt="{:,.0f}", unit=""):
+    """A short change label against the year before: "▲ 12% vs 2025", "▼ 3 bpm vs 2025", "same as 2025"."""
+    if now is None or before is None or not np.isfinite(now) or not np.isfinite(before):
+        return ""
+    if kind == "pct":
+        if before <= 0:
+            return ""
+        ch = (now - before) / before * 100
+        if abs(ch) < 1:
+            return f"same as {py}"
+        return f'{"▲" if ch > 0 else "▼"} {abs(ch):.0f}% vs {py}'
+    ch = now - before
+    shown = fmt.format(abs(ch))
+    if float(shown.replace(",", "")) == 0:
+        return f"same as {py}"
+    return f'{"▲" if ch > 0 else "▼"} {shown}{unit} vs {py}'
 
 
 @register
 class Wrapped(Poster):
     id = "wrapped"
     title = "Year wrapped"
-    description = "One page per year: headline numbers, the year in steps and the countries visited."
+    description = "One page per year: headline numbers against the year before, the year in steps and the countries visited."
     group = "Overview"
     ACCENTS = ["#D2572B", "#3B73A8", "#2F6B5A", "#8A5A97", "#B0476B"]
 
@@ -108,37 +158,52 @@ class Wrapped(Poster):
 
     @classmethod
     def _year(cls, data, opts, y, P, accent):
-        D = data.daily[data.daily.index.year == y]
-        Py = P[P.index.year == y]
+        steps_all = data.daily.steps.dropna()
+        last = steps_all.index.max()
+        # a year still in progress is compared with the same dates of the year before, not the whole of it
+        upto = last.dayofyear if (last.year == y and last.dayofyear < pd.Timestamp(y, 12, 31).dayofyear - 7) else None
+        S = _year_stats(data, y, P, upto)
+        py = y - 1
+        has_prev = (steps_all.index.year == py).sum() >= 60
+        B = _year_stats(data, py, P, upto) if has_prev else {}
+        pyl = str(py)
+        vs = lambda key, **kw: _vs(S.get(key), B.get(key), pyl, **kw) if has_prev else ""
+        st, Py = S["st"], S["Py"]
         tiles = []
-        st = D.steps.dropna()
-        tiles.append(_tile("Steps", f"{st.sum()/1e6:.2f}M" if st.sum() >= 1e6 else f0(st.sum()), f"{st.mean():,.0f} a day on average", accent))
-        best = st.idxmax()
+        tiles.append(_tile("Steps", f"{S['steps']/1e6:.2f}M" if S["steps"] >= 1e6 else f0(S["steps"]),
+                           f"{S['steps_avg']:,.0f} a day on average", accent, delta=vs("steps")))
+        best = S["best_day"]
         where = Py.name.get(best, "")
-        tiles.append(_tile("Biggest day", f0(st.max()), f"steps · {best:%d %b}" + (f" · {esc(where)}" if where and where != "Not recorded" else ""), INK))
-        tr = [t for t in data.tracks if t.date.year == y]
-        if tr:
-            asc = np.nansum([t.ascent_m for t in tr])
-            tops = [(np.nanmax(t.ele), t) for t in tr if t.ele is not None and np.isfinite(t.ele).any()]
-            if np.isfinite(asc) and asc > 0:
-                tiles.append(_tile("Climbed on GPS activities", f"{opts.height(asc):,.0f} {opts.height_unit}", f"{len(tr)} activities · {asc/8849:.1f}× Everest", "#2F6B5A"))
-            if tops:
-                hv, ht = max(tops, key=lambda x: x[0])
-                tiles.append(_tile("Highest point", f"{opts.height(hv):,.0f} {opts.height_unit}", f"GPS altitude · {ht.date:%d %b}", "#3B73A8"))
+        tiles.append(_tile("Biggest day", f0(S["best"]), f"steps · {best:%d %b}" + (f" · {esc(where)}" if where and where != "Not recorded" else ""),
+                           INK, delta=vs("best")))
+        if S["climb"] is not None:
+            tiles.append(_tile("Climbed on GPS activities", f"{opts.height(S['climb']):,.0f} {opts.height_unit}",
+                               f"{S['n_tracks']} activities · {S['climb']/8849:.1f}× Everest", "#2F6B5A", delta=vs("climb")))
+        if S["top"] is not None:
+            hv, ht = S["top"]
+            bt = B.get("top")
+            d = _vs(opts.height(hv), opts.height(bt[0]), pyl, kind="abs", unit=f" {opts.height_unit}") if has_prev and bt else ""
+            tiles.append(_tile("Highest point", f"{opts.height(hv):,.0f} {opts.height_unit}", f"GPS altitude · {ht.date:%d %b}", "#3B73A8", delta=d))
+        if S["countries"]:
+            tiles.append(_tile("Countries", str(S["countries"]), "slept in or recorded in", PANEL, INK, delta=vs("countries", kind="abs")))
+        if S["dist"] is not None:
+            tiles.append(_tile(f"{'Miles' if opts.units == 'imperial' else 'Kilometres'} on foot", f0(opts.dist(S["dist"])),
+                               "walking and running, all year" if not upto else f"walking and running, to {last.day} {last:%b}", PANEL, INK, delta=vs("dist")))
+        if S["calm"] is not None:
+            v, mo = S["calm"]
+            d = _vs(v, B["calm"][0], pyl, kind="abs", fmt="{:.0f}", unit=" bpm") if has_prev and B.get("calm") else ""
+            tiles.append(_tile("Calmest month", f"{v:.0f} bpm", f"resting heart rate · {mo:%B}", PANEL, INK, delta=d))
+        if S["night"] is not None:
+            v, n = S["night"]
+            d = ""
+            if has_prev and B.get("night"):
+                mins = round((v - B["night"][0]) * 60)
+                d = f"same as {pyl}" if abs(mins) < 5 else f'{"▲" if mins > 0 else "▼"} {abs(mins)} min vs {pyl}'
+            tiles.append(_tile("Typical night", f"{v:.1f} h", f"asleep · {n} nights recorded", PANEL, INK, delta=d))
+        if S["vo2"] is not None and len(tiles) < 8:
+            d = _vs(S["vo2"], B.get("vo2"), pyl, kind="abs", fmt="{:.1f}") if has_prev else ""
+            tiles.append(_tile("VO2 max", f"{S['vo2']:.1f}", "median estimate (mL/kg/min)", PANEL, INK, delta=d))
         ctry = Py.country.dropna()
-        if len(ctry):
-            tiles.append(_tile("Countries", str(ctry.nunique()), "slept in or recorded in", PANEL, INK))
-        if "distance_km" in D and D.distance_km.notna().sum() > 30:
-            tiles.append(_tile(f"{'Miles' if opts.units == 'imperial' else 'Kilometres'} on foot", f0(opts.dist(D.distance_km.sum())), "walking and running, all year", PANEL, INK))
-        if "rhr" in D and D.rhr.notna().sum() > 30:
-            m = D.rhr.resample("MS").median().dropna()
-            tiles.append(_tile("Calmest month", f"{m.min():.0f} bpm", f"resting heart rate · {m.idxmin():%B}", PANEL, INK))
-        if not data.nights.empty:
-            ny = data.nights[data.nights.index.year == y]
-            if len(ny) >= 20:
-                tiles.append(_tile("Typical night", f"{ny.asleep_h.median():.1f} h", f"asleep · {len(ny)} nights recorded", PANEL, INK))
-        if "vo2" in D and D.vo2.notna().sum() >= 3 and len(tiles) < 8:
-            tiles.append(_tile("VO2 max", f"{D.vo2.median():.1f}", "median estimate (mL/kg/min)", PANEL, INK))
         tiles = tiles[:8]
         grid = f'<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">{"".join(tiles)}</div>'
         cw = 736 / 366; paths = {}
@@ -156,8 +221,11 @@ class Wrapped(Poster):
         foot = ("Steps per day as recorded" + (" (higher of Watch and iPhone)" if data.source == "apple" else "") + ". "
                 "Climbing and highest point come from GPS-recorded activities only, and GPS altitude can be off by a few hundred feet. "
                 + ("Countries come from " + ("the time zone saved with each night’s sleep" if data.source == "apple" else "where activities started") + ", filled between days that agree. " if len(ctry) else "")
-                + "Bar colour shows region where known.")
-        tag = "Your year in numbers."
+                + "Bar colour shows region where known."
+                + (f" Arrows compare each number with {py}" + (f" over the same dates (1 Jan to {last.day} {last:%b}), since {y} isn’t over yet" if upto else "")
+                   + "; they show more or less, not better or worse." if has_prev else ""))
+        tag = ("Your year in numbers." if not has_prev else f"Your year in numbers, against {py}"
+               + (f" over the same dates (1 Jan – {last.day} {last:%b})." if upto else "."))
         return page(opts.kicker(f"{y} · wrapped"), str(y), tag, body, foot, gap=12, title_size=96)
 
 
