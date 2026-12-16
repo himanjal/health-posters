@@ -262,9 +262,8 @@ def build(data, forced: dict | None = None) -> list[dict]:
         h["place"] = {"country": place, "region": info["region"], "parks": info["parks"][:3],
                       "trailhead": poi.clean(info["trailhead"]) if info["trailhead"] else None}
         h["pois"] = info["pois"]
-        kind = f"{h['days']}-day trek" if h["days"] > 1 else "Hike"
-        where = info["parks"][0] if info["parks"] else info["region"]["name"] if info["region"] else place
-        h["default_name"] = poi.name_for(info, h["days"], h["hi"], h["top"]) or (kind + (f" in {where}" if where else ""))
+        h["place"]["route"] = info["route"]
+        h["default_name"] = poi.name_for(info, h["days"], h["hi"], h["top"], h["d"]) or poi.place_name(info, place)
     # the same hike walked again has one name: the one its longest walk earned
     by_route = {}
     for h in hikes:

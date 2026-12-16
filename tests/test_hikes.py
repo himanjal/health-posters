@@ -49,7 +49,7 @@ def test_trek_days_are_joined():
     hs = _hikes(legs)
     assert len(hs) == 1
     h = hs[0]
-    assert h["days"] == 3 and h["default_name"].startswith("3-day trek")
+    assert h["days"] == 3 and h["default_name"] == "Gandaki Zone, Nepal"    # no route here: the place
     assert h["up"] == pytest.approx(900, rel=0.1)       # three 300 m climbs
     assert H.detail(h, {})["camps"] == ["Night 1", "Night 2"]
 
@@ -271,7 +271,7 @@ def test_hikes_pages(client):
     j = client.get(f"/jobs/{jid}/api/hikes").get_json()
     assert j["units"] == "imperial" and len(j["hikes"]) > 20
     trek = next(h for h in j["hikes"] if h["days"] == 5)
-    assert trek["name"].startswith("5-day trek in ") and trek["date"] == "2024-01-08"
+    assert trek["name"].endswith(", Nepal") and trek["date"] == "2024-01-08"
     assert trek["place"]["country"] == "Nepal"
     assert max(h["repeats"] for h in j["hikes"]) >= 10            # the loop near home
     d = client.get(f"/jobs/{jid}/api/hikes/{trek['id']}").get_json()

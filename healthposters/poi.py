@@ -1,14 +1,19 @@
 """Names and places for hikes, from map data bundled with the app (nothing is looked up online).
 
+- ``routes.json.gz``: named hiking routes from OpenStreetMap (the Manaslu Circuit, the Tour du Mont
+  Blanc, ...), as simplified lines.
 - ``pois.tsv.gz``: named peaks, volcanoes, hills and mountain passes with their heights, and named
-  hiking trails and trailheads (from Overture Maps, built by ``packaging/build_places.py``).
+  trailheads (from Overture Maps).
 - ``parks.json.gz``: national park boundaries (Overture Maps).
 - ``regions.json.gz``: states and provinces (Natural Earth, public domain).
+All built by ``packaging/build_places.py``.
 
-``describe(lat, lon, ele)`` says what a route went past: the peaks it reached, the passes it
-crossed, the trailhead it started from, the state or province and the national park. ``name_for``
-turns that into a name: the summit or pass at the hike's high point, else the trail it started on,
-else the nearest summit. Hikes the person renamed keep their own name.
+``describe(lat, lon, ele)`` says what a route went past: a named route it followed, the peaks it
+reached, the passes it crossed, the trailhead, the state or province and the national park.
+``name_for`` names a hike only when it is sure: a named route the hike followed end to end (it
+keeps to the route, and covers most of it: walking half of a longer route isn't that route), or for
+a day hike the summit or pass at its high point. Otherwise ``place_name`` gives the place instead:
+the national park, or the state and country ("Himachal Pradesh, India").
 """
 from __future__ import annotations
 
@@ -24,12 +29,11 @@ import numpy as np
 CELL = 0.1                  # degrees: the grid the points are filed under
 REACH_KM = 0.15             # a summit or pass this close to the route was reached
 REACH_NEAR_KM = 0.5         # ... or this close, when the route reached its height
-TRAIL_KM = 0.3              # a named trail this close to the route was walked
 TRAILHEAD_KM = 0.4          # a trailhead this close to where the hike began
-NEAR_KM = 6.0               # for "near X" when nothing was reached
+ROUTE_KM = 0.25             # a hike point this close to a route's line is on the route
+ROUTE_ON, ROUTE_COVER = 0.7, 0.6   # share of the hike on the route, and of the route walked
+TOP_ALONG_KM = 1.0          # a summit or pass names a hike only this close (along the way) to its high point
 KINDS = {"peak": "Peak", "volcano": "Volcano", "hill": "Hill", "saddle": "Pass", "trail": "Trail"}
-TRAILY = re.compile(r"\b(trail|trailhead|track|path|trek|circuit|loop|route|way|hike|walk|sentier|sendero|"
-                    r"wanderweg|weg|randonn[ée]e|camino|via)\b", re.I)
 TREKKY = re.compile(r"\b(circuit|traverse|peaks of|haute route|base camp)\b", re.I)
 TAIL = re.compile(r"\s+(trail\s*head|trailhead|trail|trekking route|trek route|trekking|trek|route|path|parking( lot)?)\.?$", re.I)
 
@@ -119,6 +123,72 @@ def parks(lat, lon) -> list[str]:
     return out
 
 
+@lru_cache(None)
+def _routes():
+    """[(name, xs, ys, bbox)] with each route's line as points about every 100 m (lon, lat)."""
+    raw = _data("routes.json.gz")
+    if not raw:
+        return []
+    out = []
+    for name, parts in json.loads(gzip.decompress(raw)):
+        xs, ys = [], []
+        for flat in parts:
+            a = np.asarray(flat, dtype=float).reshape(-1, 2) / 1e4
+            # fill in long straight pieces so the line has a point every ~100 m
+            seg = np.hypot(np.diff(a[:, 0]) * 111.32 * math.cos(math.radians(float(a[0, 1]))), np.diff(a[:, 1]) * 110.57)
+            n = np.maximum(1, np.ceil(seg / 0.1).astype(int))
+            for j in range(len(a) - 1):
+                t = np.arange(n[j]) / n[j]
+                xs.append(a[j, 0] + (a[j + 1, 0] - a[j, 0]) * t); ys.append(a[j, 1] + (a[j + 1, 1] - a[j, 1]) * t)
+            xs.append(a[-1:, 0]); ys.append(a[-1:, 1])
+        if xs:
+            x, y = np.concatenate(xs), np.concatenate(ys)
+            out.append((name, x, y, (x.min(), x.max(), y.min(), y.max())))
+    return out
+
+
+def _share_near(ax, ay, bx, by, tol):
+    """The share of points a within ``tol`` (same units) of any point b."""
+    hit = np.zeros(len(ax), dtype=bool)
+    for s in range(0, len(bx), 1500):
+        d = (ax[:, None] - bx[None, s:s + 1500]) ** 2 + (ay[:, None] - by[None, s:s + 1500]) ** 2
+        hit |= d.min(1) <= tol * tol
+    return float(hit.mean()) if len(ax) else 0.0
+
+
+def match_route(lat, lon) -> dict | None:
+    """The named route a hike followed: {"name", "on", "cover"}, or None. The hike must keep to the
+    route (``ROUTE_ON`` of it within ``ROUTE_KM``) and walk most of it (``ROUTE_COVER``), so a trek
+    that follows half of a longer circuit, or a day hike on a long-distance trail, isn't named for it."""
+    R = _routes()
+    lat = np.asarray(lat, dtype=float); lon = np.asarray(lon, dtype=float)
+    ok = np.isfinite(lat) & np.isfinite(lon)
+    if not R or ok.sum() < 2:
+        return None
+    lat, lon = lat[ok], lon[ok]
+    ref = math.cos(math.radians(float(lat.mean())))
+    x, y = lon * 111.32 * ref, lat * 110.57
+    d = np.r_[0, np.cumsum(np.hypot(np.diff(x), np.diff(y)))]
+    k = np.unique(np.searchsorted(d, np.arange(0, d[-1], 0.1)))      # a point every 100 m
+    hx, hy = x[k], y[k]
+    pad = 0.02
+    x0, x1, y0, y1 = lon.min() - pad / ref, lon.max() + pad / ref, lat.min() - pad, lat.max() + pad
+    best = None
+    for name, rx, ry, (a, b, c, e) in R:
+        if b < x0 or a > x1 or e < y0 or c > y1:
+            continue
+        px, py = rx * 111.32 * ref, ry * 110.57
+        on = _share_near(hx, hy, px, py, ROUTE_KM)
+        if on < ROUTE_ON:
+            continue
+        cover = _share_near(px, py, hx, hy, ROUTE_KM)
+        if cover < ROUTE_COVER:
+            continue
+        if best is None or min(on, cover) > min(best["on"], best["cover"]):
+            best = {"name": name, "on": round(on, 3), "cover": round(cover, 3)}
+    return best
+
+
 def _near_route(lat, lon, rows, P):
     """For each point row: the distance in km to the nearest route point and that point's index."""
     ref = math.cos(math.radians(float(np.nanmean(lat))))
@@ -148,12 +218,12 @@ def _candidates(lat, lon, pad_km):
 
 
 def describe(lat, lon, ele, hi: int | None = None) -> dict:
-    """What a route passed: {"pois": [{"kind", "name", "ele", "i", "km"}], "trailhead", "near",
-    "region", "parks"}. ``i`` is the index of the nearest route point; ``ele`` the summit's height
+    """What a route passed: {"pois": [{"kind", "name", "ele", "i", "km"}], "route", "trailhead",
+    "region", "parks", "park_share"}. ``i`` is the index of the nearest route point; ``ele`` the summit's height
     when the map has it, else the route's height there."""
     lat = np.asarray(lat, dtype=float); lon = np.asarray(lon, dtype=float); ele = np.asarray(ele, dtype=float)
     ok = np.isfinite(lat) & np.isfinite(lon)
-    out = {"pois": [], "trails": [], "trailhead": None, "near": None, "region": None, "parks": []}
+    out = {"pois": [], "route": None, "trailhead": None, "region": None, "parks": [], "park_share": 0.0}
     if ok.sum() < 2:
         return out
     idx = np.flatnonzero(ok)
@@ -162,7 +232,11 @@ def describe(lat, lon, ele, hi: int | None = None) -> dict:
     la, lo = lat[k], lon[k]
     out["region"] = region(float(la[0]), float(lo[0]))
     out["parks"] = parks(la, lo)
-    P, rows = _candidates(la, lo, NEAR_KM)
+    if out["parks"]:
+        s = np.unique(np.linspace(0, len(la) - 1, min(len(la), 30)).astype(int))
+        out["park_share"] = float(np.mean([any(lb == out["parks"][0] for lb, _ in _containing("parks.json.gz", float(la[i]), float(lo[i]))) for i in s]))
+    out["route"] = match_route(la, lo)
+    P, rows = _candidates(la, lo, REACH_NEAR_KM)
     if not len(rows):
         return out
     dist, at = _near_route(la, lo, rows, P)
@@ -171,14 +245,13 @@ def describe(lat, lon, ele, hi: int | None = None) -> dict:
     for r, dk, i in sorted(zip(rows.tolist(), dist.tolist(), at.tolist()), key=lambda x: x[1]):
         kind, name = P["kind"][r], P["name"][r]
         h = P["ele"][r]
-        reach = TRAIL_KM if kind == "trail" else REACH_KM
+        reach = REACH_KM
         # a summit a little off the route still counts when the route got up to its height
         if kind != "trail" and np.isfinite(h) and np.isfinite(ele[i]) and abs(ele[i] - h) <= 60:
             reach = REACH_NEAR_KM
         if (kind, name) in seen or dk > reach:
             continue
         if kind == "trail":
-            seen.add((kind, name)); out["trails"].append({"name": name, "i": int(i)})
             continue
         seen.add((kind, name))
         out["pois"].append({"kind": kind, "name": name, "ele": float(h) if np.isfinite(h) else float(ele[i]), "i": int(i), "km": round(dk, 3)})
@@ -193,47 +266,36 @@ def describe(lat, lon, ele, hi: int | None = None) -> dict:
         j = int(d0.argmin())
         if d0[j] <= TRAILHEAD_KM:
             out["trailhead"] = P["name"][int(t[j])]
-    # the nearest summit to the high point, for "near X" when nothing was reached
-    if hi is None:
-        hi = int(np.nanargmax(np.where(np.isfinite(ele), ele, -1e9)))
-    tops = np.array([r for r in rows.tolist() if P["kind"][r] in ("peak", "volcano", "hill", "saddle")], dtype=int)
-    if len(tops):
-        hr = math.cos(math.radians(float(lat[hi])))
-        dd = np.hypot((P["lon"][tops] - lon[hi]) * 111.32 * hr, (P["lat"][tops] - lat[hi]) * 110.57)
-        j = int(dd.argmin())
-        if dd[j] <= NEAR_KM:
-            out["near"] = P["name"][int(tops[j])]
     return out
 
 
-def name_for(info: dict, days: int, hi: int, top: float) -> str | None:
-    """A name from ``describe``'s answer, or None when the map has nothing to go on.
+def name_for(info: dict, days: int, hi: int, top: float, along=None) -> str | None:
+    """A name only when the map is sure, else None (then use ``place_name``).
 
-    The summit or pass at (or near) the high point names the hike; a trek is named for its highest
-    pass or summit. Otherwise the trail it began on, else the nearest summit ("Near X")."""
-    pois = [p for p in info.get("pois", []) if p["kind"] in ("peak", "volcano", "hill", "saddle")]
-    best = None
-    if pois:
-        # the one reached closest to the high point, as long as it's near the top in height too
-        near_top = [p for p in pois if p["ele"] >= top - 150 and p["kind"] != "hill"]
-        if near_top:
-            best = min(near_top, key=lambda p: abs(p["i"] - hi))
-        elif days == 1:
-            best = max(pois, key=lambda p: (p["kind"] != "hill", p["ele"]))
-    trek = [trail_name(t["name"]) for t in info.get("trails", []) if TREKKY.search(t["name"])]
+    A named route the hike followed (``match_route``); for a day hike, the summit or pass at its
+    high point: as high as the top (within 100 m) and within ``TOP_ALONG_KM`` of it along the way
+    (``along``: km walked at each point)."""
+    if info.get("route"):
+        return trail_name(info["route"]["name"])
     if days > 1:
-        if trek:
-            return max(set(trek), key=trek.count)
-        if best:
-            return ("Trek over " if best["kind"] == "saddle" else "Trek to ") + clean(best["name"])
         return None
-    if best:
-        return clean(best["name"])
-    if info.get("trailhead"):
-        return trail_name(info["trailhead"])
-    if info.get("near"):
-        return "Near " + clean(info["near"])
-    return None
+    cand = [p for p in info.get("pois", []) if p["kind"] != "hill" and p["ele"] >= top - 100]
+    if along is not None:
+        cand = [p for p in cand if abs(along[p["i"]] - along[hi]) <= TOP_ALONG_KM]
+    if not cand:
+        return None
+    return clean(min(cand, key=lambda p: abs(p["i"] - hi))["name"])
+
+
+def place_name(info: dict, country: str) -> str:
+    """The place, when there's no name: the national park the hike is mostly in, else the state or
+    province and the country ("Himachal Pradesh, India"), else the country."""
+    if info.get("parks") and info.get("park_share", 0) >= 0.5:
+        return info["parks"][0]
+    reg = (info.get("region") or {}).get("name")
+    if reg and country:
+        return f"{clean(reg)}, {country}"
+    return reg or country or "Hike"
 
 
 def trail_name(name: str) -> str:

@@ -1,12 +1,15 @@
 """Build the map data the Hikes page uses to name hikes (run by hand; the output is committed).
 
     python packaging/build_places.py extract   # download from Overture Maps (anonymous S3, ~45 GB read)
-    python packaging/build_places.py pack      # write healthposters/data/{pois.tsv.gz,parks.json.gz,regions.json.gz}
+    python packaging/build_places.py routes    # named hiking routes from the OpenStreetMap planet (AWS, ~60 GB read)
+    python packaging/build_places.py pack      # write healthposters/data/{routes,parks,regions}.json.gz, pois.tsv.gz
 
 Sources:
 - Overture Maps (https://overturemaps.org), release ``RELEASE``: summits, volcanoes, hills and passes
   (``base/land``), national parks (``base/land_use``), hiking trails and trailheads (``places``).
   Overture's data is under ODbL / CDLA Permissive; see ``healthposters/data/PLACES_LICENSE.md``.
+- OpenStreetMap hiking route relations (``route=hiking`` with a name, at least ``ROUTE_MIN_KM``
+  across), from the planet file on AWS Open Data; © OpenStreetMap contributors, ODbL.
 - Natural Earth 1:10m states and provinces (public domain).
 
 Needs ``pyarrow`` and ``shapely`` (build only; the app reads the packed files with numpy).
@@ -17,6 +20,7 @@ import gzip
 import json
 import os
 import sys
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -26,6 +30,8 @@ WORK = Path(os.environ.get("PLACES_WORK", "build/places"))
 OUT = Path(__file__).resolve().parent.parent / "healthposters" / "data"
 NE_REGIONS = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson"
 LAND = {"peak", "volcano", "saddle", "hill"}
+ROUTE_MIN_KM = 4.0          # a route's bounding box must be at least this wide or tall
+ROUTE_TOL = 0.0004          # degrees (~40 m): how much route lines are simplified
 PLACES = {"hiking_trail"}
 
 
@@ -113,6 +119,158 @@ def extract():
         urllib.request.urlretrieve(NE_REGIONS, WORK / "regions.geojson")
 
 
+PLANET = "osm-pds/planet/planet-latest.orc"     # OpenStreetMap on AWS Open Data (anonymous S3)
+
+
+def _planet():
+    import pyarrow.fs as fs
+    import pyarrow.orc as orc
+    s3 = fs.S3FileSystem(anonymous=True, region="us-east-1", proxy_options=os.environ.get("HTTPS_PROXY"))
+    return lambda: orc.ORCFile(s3.open_input_file(PLANET))
+
+
+def routes():
+    """Named hiking routes from the OpenStreetMap planet file (nodes, then ways, then relations, each
+    sorted by id): read the route relations, then only the ways they use, then only those ways'
+    points; join them into lines and simplify."""
+    import math
+    import numpy as np
+    import pyarrow.compute as pc
+    import shapely
+    dst = WORK / "routes"
+    dst.mkdir(parents=True, exist_ok=True)
+    opener = _planet()
+    f = opener()
+    n = f.nstripes
+    kind = {}
+    first = lambda k: kind.setdefault(k, f.read_stripe(k, columns=["type"]).column("type")[0].as_py())
+
+    def start_of(t, lo=0, hi=None):     # the first stripe whose first row is of type t or later
+        order = {"node": 0, "way": 1, "relation": 2}
+        hi = n if hi is None else hi
+        while lo < hi:
+            m = (lo + hi) // 2
+            if order[first(m)] < order[t]:
+                lo = m + 1
+            else:
+                hi = m
+        return max(0, lo - 1)
+    w0, r0 = start_of("way"), start_of("relation")
+    print("stripes: ways from", w0, "relations from", r0, "of", n, flush=True)
+
+    # 1. route relations
+    rel_f = dst / "relations.json"
+    if not rel_f.exists():
+        rels = {}
+        for k in range(r0, n):
+            t = f.read_stripe(k, columns=["id", "type", "tags", "members"]).to_pylist()
+            for row in t:
+                if row["type"] != "relation":
+                    continue
+                tags = dict(row["tags"] or [])
+                if tags.get("type") in ("route", "superroute") and (tags.get("route") in ("hiking", "foot", "trekking") or tags.get("type") == "superroute"):
+                    rels[row["id"]] = {"tags": {k2: v for k2, v in tags.items() if k2 in ("name", "name:en", "network", "route", "type")},
+                                       "ways": [m["ref"] for m in row["members"] or [] if m["type"] == "way"],
+                                       "rels": [m["ref"] for m in row["members"] or [] if m["type"] == "relation"]}
+        rel_f.write_text(json.dumps(rels))
+    rels = {int(k): v for k, v in json.loads(rel_f.read_text()).items()}
+    hiking = {k for k, v in rels.items() if v["tags"].get("route") in ("hiking", "foot", "trekking")}
+    # a superroute (or a route made of routes) gets the ways of its hiking parts
+    for k, v in rels.items():
+        for sub in v["rels"]:
+            if sub in hiking:
+                v["ways"] += rels[sub]["ways"]
+    named = {k: v for k, v in rels.items() if (v["tags"].get("name") or v["tags"].get("name:en")) and v["ways"]
+             and (k in hiking or any(s in hiking for s in v["rels"]))}
+    print("named routes", len(named), flush=True)
+    want_w = np.unique(np.fromiter((w for v in named.values() for w in v["ways"]), dtype=np.int64))
+
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    local = threading.local()
+
+    def ff():
+        if not hasattr(local, "f"):
+            local.f = opener()
+        return local.f
+
+    # 2. their ways: id -> node ids
+    way_f = dst / "ways.npz"
+    if not way_f.exists():
+        def ways(k):
+            st = ff().read_stripe(k, columns=["id", "type"])
+            ids = st.column("id").to_numpy()
+            hit = np.flatnonzero(np.isin(ids, want_w) & (pc.equal(st.column("type"), "way").to_numpy(zero_copy_only=False)))
+            if not len(hit):
+                return [], []
+            nds = ff().read_stripe(k, columns=["nds"]).column("nds").take(hit).to_pylist()
+            return ids[hit].tolist(), [[x["ref"] for x in nd] for nd in nds]
+        wid, wnd = [], []
+        with ThreadPoolExecutor(8) as ex:
+            for k, (a, b) in enumerate(ex.map(ways, range(w0, r0 + 1))):
+                wid += a; wnd += b
+                if k % 100 == 0:
+                    print("ways", k, "/", r0 - w0 + 1, len(wid), flush=True)
+        lens = np.array([len(x) for x in wnd]); flat = np.fromiter((r for x in wnd for r in x), dtype=np.int64)
+        np.savez(way_f, id=np.array(wid, dtype=np.int64), len=lens, nds=flat)
+    W = np.load(way_f)
+    want_n = np.unique(W["nds"])
+    print("ways", len(W["id"]), "points", len(want_n), flush=True)
+
+    # 3. their points
+    node_f = dst / "nodes.npz"
+    if not node_f.exists():
+        def nodes(k):
+            st = ff().read_stripe(k, columns=["id"])
+            ids = st.column("id").to_numpy()
+            pos = np.searchsorted(want_n, ids); pos[pos >= len(want_n)] = 0
+            hit = np.flatnonzero(want_n[pos] == ids)
+            if not len(hit):
+                return None
+            st = ff().read_stripe(k, columns=["lat", "lon"])
+            la = pc.cast(st.column("lat").take(hit), "float64").to_numpy(); lo = pc.cast(st.column("lon").take(hit), "float64").to_numpy()
+            return ids[hit], la, lo
+        I, LA, LO = [], [], []
+        with ThreadPoolExecutor(8) as ex:
+            for k, r in enumerate(ex.map(nodes, range(0, w0 + 1))):
+                if r is not None:
+                    I.append(r[0]); LA.append(r[1]); LO.append(r[2])
+                if k % 200 == 0:
+                    print("nodes", k, "/", w0 + 1, sum(len(x) for x in I), flush=True)
+        np.savez(node_f, id=np.concatenate(I), lat=np.concatenate(LA), lon=np.concatenate(LO))
+    N = np.load(node_f)
+    order = np.argsort(N["id"]); nid, nla, nlo = N["id"][order], N["lat"][order], N["lon"][order]
+
+    # 4. lines
+    starts = np.r_[0, np.cumsum(W["len"])[:-1]]
+    wpos = {int(w): j for j, w in enumerate(W["id"])}
+    rows = []
+    for rid, v in named.items():
+        lines = []
+        for w in v["ways"]:
+            j = wpos.get(w)
+            if j is None:
+                continue
+            refs = W["nds"][starts[j]:starts[j] + W["len"][j]]
+            p = np.searchsorted(nid, refs); p[p >= len(nid)] = 0
+            ok = nid[p] == refs
+            if ok.sum() >= 2:
+                lines.append(list(zip(nlo[p[ok]], nla[p[ok]])))
+        if not lines:
+            continue
+        xs = [c[0] for l in lines for c in l]; ys = [c[1] for l in lines for c in l]
+        wkm = (max(xs) - min(xs)) * 111.32 * math.cos(math.radians((max(ys) + min(ys)) / 2)); hkm = (max(ys) - min(ys)) * 110.57
+        if max(wkm, hkm) < ROUTE_MIN_KM:
+            continue
+        geo = shapely.line_merge(shapely.MultiLineString(lines)).simplify(ROUTE_TOL)
+        parts = [list(g.coords) for g in getattr(geo, "geoms", [geo]) if g.length > 0]
+        t = v["tags"]
+        rows.append(json.dumps({"id": rid, "name": t.get("name:en") or t["name"], "network": t.get("network", ""),
+                                "parts": [[int(round(c * 1e4)) for pt in p for c in pt[:2]] for p in parts]}))
+    (dst / "geom_planet.jsonl").write_text("\n".join(rows), encoding="utf-8")
+    print("routes written", len(rows), flush=True)
+
+
 def _rings(geo, tol):
     """[[hole, flat lon/lat * 1000 as ints], ...] for a (multi)polygon."""
     import shapely
@@ -129,6 +287,18 @@ def _rings(geo, tol):
 
 def pack():
     import shapely
+    # hiking routes: the longest version of each name kept
+    best = {}
+    for f in sorted((WORK / "routes").glob("geom_*.jsonl")):
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                r = json.loads(line)
+                n = sum(len(p) for p in r["parts"])
+                if n >= 4 and n > best.get(r["name"], (0, None))[0]:
+                    best[r["name"]] = (n, r["parts"])
+    rts = [[name, parts] for name, (_, parts) in sorted(best.items())]
+    (OUT / "routes.json.gz").write_bytes(gzip.compress(json.dumps(rts, separators=(",", ":")).encode(), 9, mtime=0))
+    print("routes", len(rts), (OUT / "routes.json.gz").stat().st_size)
     # summits, passes, trails: one line each, the largest kinds de-duplicated by name and place
     seen, lines = set(), []
     for part in ("land", "places"):
@@ -187,4 +357,4 @@ def pack():
 
 
 if __name__ == "__main__":
-    {"extract": extract, "pack": pack}[sys.argv[1] if len(sys.argv) > 1 else "pack"]()
+    {"extract": extract, "routes": routes, "pack": pack}[sys.argv[1] if len(sys.argv) > 1 else "pack"]()

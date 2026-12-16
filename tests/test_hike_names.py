@@ -26,16 +26,39 @@ def test_pass_names_a_hike_and_park_is_found():
     info = poi.describe(la, lo, ele, hi=199)
     assert info["region"]["name"] == "Washington"
     assert any("North Cascades" in p for p in info["parks"])
-    assert poi.name_for(info, 1, 199, 1650) == "Cascade Pass"
+    assert poi.name_for(info, 1, 199, 1650, np.linspace(0, 1.6, 200)) == "Cascade Pass"
 
 
-def test_trek_names_and_nothing_nearby():
-    info = {"pois": [{"kind": "saddle", "name": "Thorong La", "ele": 5416, "i": 50}], "trails": []}
-    assert poi.name_for(info, 6, 52, 5420) == "Trek over Thorong La"
-    info["trails"] = [{"name": "Annapurna Circuit Trek", "i": 3}]
-    assert poi.name_for(info, 6, 52, 5420) == "Annapurna Circuit"
-    # a summit far below the high point doesn't name a trek
-    assert poi.name_for({"pois": [{"kind": "peak", "name": "Low Hill", "ele": 900, "i": 9}], "trails": []}, 4, 52, 4000) is None
+def _loop(cx, cy, r, a0, a1, n=400):
+    t = np.linspace(a0, a1, n)
+    return cy + r * np.sin(t), cx + r * np.cos(t) / np.cos(np.radians(cy))
+
+
+def test_route_names_need_the_whole_route(monkeypatch):
+    # an "O" circuit (a whole loop) and a "W" route (half of it), both named
+    o_la, o_lo = _loop(-72.0, -51.0, 0.15, 0, 2 * np.pi)
+    w_la, w_lo = _loop(-72.0, -51.0, 0.15, 0, np.pi)
+    fake = [("O Circuit", o_lo, o_la, (o_lo.min(), o_lo.max(), o_la.min(), o_la.max())),
+            ("W Trek", w_lo, w_la, (w_lo.min(), w_lo.max(), w_la.min(), w_la.max()))]
+    monkeypatch.setattr(poi, "_routes", lambda: fake)
+    assert poi.match_route(o_la, o_lo)["name"] == "O Circuit"       # walked the whole loop: not the W
+    assert poi.match_route(w_la, w_lo)["name"] == "W Trek"          # walked half: not the O
+    q_la, q_lo = _loop(-72.0, -51.0, 0.15, 0, np.pi / 4)            # a day on part of it: neither
+    assert poi.match_route(q_la, q_lo) is None
+    assert poi.name_for({"route": {"name": "Manaslu Circuit Trek"}}, 12, 0, 5000) == "Manaslu Circuit"
+
+
+def test_no_sure_name_falls_back_to_the_place():
+    # a trek is named only by a route, not by the pass it crossed
+    info = {"pois": [{"kind": "saddle", "name": "Thorong La", "ele": 5416, "i": 50}], "route": None}
+    assert poi.name_for(info, 6, 52, 5420) is None
+    # a day hike's summit must be at the high point
+    along = np.arange(100) * 0.1
+    info = {"pois": [{"kind": "peak", "name": "Far Peak", "ele": 3000, "i": 10}]}
+    assert poi.name_for(info, 1, 90, 3000, along) is None and poi.name_for(info, 1, 15, 3000, along) == "Far Peak"
+    assert poi.place_name({"region": {"name": "Himachal Pradesh"}, "parks": []}, "India") == "Himachal Pradesh, India"
+    assert poi.place_name({"region": None, "parks": ["Yosemite National Park"], "park_share": .9}, "USA") == "Yosemite National Park"
+    assert poi.place_name({"region": {"name": "California"}, "parks": ["Yosemite National Park"], "park_share": .2}, "USA") == "California, USA"
     # the middle of the ocean
     la, lo = _line((0.0, -140.0), (0.01, -140.01))
     info = poi.describe(la, lo, np.zeros(200))
