@@ -31,7 +31,8 @@ OUT = Path(__file__).resolve().parent.parent / "healthposters" / "data"
 NE_REGIONS = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson"
 LAND = {"peak", "volcano", "saddle", "hill"}
 ROUTE_MIN_KM = 4.0          # a route's bounding box must be at least this wide or tall
-ROUTE_TOL = 0.0004          # degrees (~40 m): how much route lines are simplified
+ROUTE_TOL = 0.0004          # degrees (~40 m): how much route lines are simplified when read
+ROUTE_PACK_TOL = 0.0008     # degrees (~80 m): and when packed into the app
 PLACES = {"hiking_trail"}
 
 
@@ -213,7 +214,7 @@ def routes():
                     print("ways", k, "/", r0 - w0 + 1, len(wid), flush=True)
         lens = np.array([len(x) for x in wnd]); flat = np.fromiter((r for x in wnd for r in x), dtype=np.int64)
         np.savez(way_f, id=np.array(wid, dtype=np.int64), len=lens, nds=flat)
-    W = np.load(way_f)
+    W = dict(np.load(way_f))           # into memory: an .npz re-reads its file on every access
     want_n = np.unique(W["nds"])
     print("ways", len(W["id"]), "points", len(want_n), flush=True)
 
@@ -221,37 +222,48 @@ def routes():
     node_f = dst / "nodes.npz"
     if not node_f.exists():
         def nodes(k):
-            st = ff().read_stripe(k, columns=["id"])
+            st = ff().read_stripe(k, columns=["id", "type"])
             ids = st.column("id").to_numpy()
             pos = np.searchsorted(want_n, ids); pos[pos >= len(want_n)] = 0
-            hit = np.flatnonzero(want_n[pos] == ids)
+            # the stripe where nodes end also holds ways, whose ids overlap node ids
+            hit = np.flatnonzero((want_n[pos] == ids) & pc.equal(st.column("type"), "node").to_numpy(zero_copy_only=False))
             if not len(hit):
                 return None
             st = ff().read_stripe(k, columns=["lat", "lon"])
             la = pc.cast(st.column("lat").take(hit), "float64").to_numpy(); lo = pc.cast(st.column("lon").take(hit), "float64").to_numpy()
             return ids[hit], la, lo
-        I, LA, LO = [], [], []
-        with ThreadPoolExecutor(8) as ex:
-            for k, r in enumerate(ex.map(nodes, range(0, w0 + 1))):
-                if r is not None:
-                    I.append(r[0]); LA.append(r[1]); LO.append(r[2])
-                if k % 200 == 0:
-                    print("nodes", k, "/", w0 + 1, sum(len(x) for x in I), flush=True)
-        np.savez(node_f, id=np.concatenate(I), lat=np.concatenate(LA), lon=np.concatenate(LO))
-    N = np.load(node_f)
+        # in blocks of 100 stripes, each saved, so a stopped run picks up where it was
+        for c0 in range(0, w0 + 1, 100):
+            part = dst / f"nodes_{c0:05d}.npz"
+            if part.exists():
+                continue
+            I, LA, LO = [np.zeros(0, np.int64)], [np.zeros(0)], [np.zeros(0)]
+            with ThreadPoolExecutor(8) as ex:
+                for r in ex.map(nodes, range(c0, min(c0 + 100, w0 + 1))):
+                    if r is not None:
+                        I.append(r[0]); LA.append(r[1]); LO.append(r[2])
+            np.savez(part, id=np.concatenate(I), lat=np.concatenate(LA), lon=np.concatenate(LO))
+            print("nodes", min(c0 + 100, w0 + 1), "/", w0 + 1, flush=True)
+        parts = [np.load(f) for f in sorted(dst.glob("nodes_0*.npz"))]
+        np.savez(node_f, id=np.concatenate([q["id"] for q in parts]), lat=np.concatenate([q["lat"] for q in parts]),
+                 lon=np.concatenate([q["lon"] for q in parts]))
+    N = dict(np.load(node_f))
     order = np.argsort(N["id"]); nid, nla, nlo = N["id"][order], N["lat"][order], N["lon"][order]
 
     # 4. lines
     starts = np.r_[0, np.cumsum(W["len"])[:-1]]
     wpos = {int(w): j for j, w in enumerate(W["id"])}
     rows = []
-    for rid, v in named.items():
+    wnds, wlen = W["nds"], W["len"]
+    for c, (rid, v) in enumerate(named.items()):
+        if c % 20000 == 0:
+            print("lines", c, "/", len(named), flush=True)
         lines = []
         for w in v["ways"]:
             j = wpos.get(w)
             if j is None:
                 continue
-            refs = W["nds"][starts[j]:starts[j] + W["len"][j]]
+            refs = wnds[starts[j]:starts[j] + wlen[j]]
             p = np.searchsorted(nid, refs); p[p >= len(nid)] = 0
             ok = nid[p] == refs
             if ok.sum() >= 2:
@@ -287,17 +299,31 @@ def _rings(geo, tol):
 
 def pack():
     import shapely
-    # hiking routes: the longest version of each name kept
-    best = {}
+    # hiking routes: points as steps from the one before (small numbers, so they pack small);
+    # a route mapped twice under one name in one place is kept once
+    seen, rts = set(), []
     for f in sorted((WORK / "routes").glob("geom_*.jsonl")):
         for line in f.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                r = json.loads(line)
-                n = sum(len(p) for p in r["parts"])
-                if n >= 4 and n > best.get(r["name"], (0, None))[0]:
-                    best[r["name"]] = (n, r["parts"])
-    rts = [[name, parts] for name, (_, parts) in sorted(best.items())]
-    (OUT / "routes.json.gz").write_bytes(gzip.compress(json.dumps(rts, separators=(",", ":")).encode(), 9, mtime=0))
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            p0 = r["parts"][0]
+            key = (r["name"], round(p0[0] / 1e4, 1), round(p0[1] / 1e4, 1), sum(len(p) for p in r["parts"]) // 20)
+            if key in seen:
+                continue
+            seen.add(key)
+            enc = []
+            geo = shapely.MultiLineString([list(zip(p[0::2], p[1::2])) for p in r["parts"] if len(p) >= 4])
+            geo = shapely.line_merge(geo).simplify(ROUTE_PACK_TOL * 1e4)       # matching works to 250 m
+            for g in getattr(geo, "geoms", [geo]):
+                c = [int(v) for pt in g.coords for v in pt[:2]]
+                if len(c) >= 4:
+                    enc.append([c[0], c[1]] + [c[i] - c[i - 2] for i in range(2, len(c))])
+            if not enc:
+                continue
+            rts.append([r["name"], enc])
+    rts.sort(key=lambda r: (round(r[1][0][1] / 1e5), round(r[1][0][0] / 1e5)))   # nearby routes together
+    (OUT / "routes.json.gz").write_bytes(gzip.compress(json.dumps(rts, separators=(",", ":"), ensure_ascii=False).encode(), 9, mtime=0))
     print("routes", len(rts), (OUT / "routes.json.gz").stat().st_size)
     # summits, passes, trails: one line each, the largest kinds de-duplicated by name and place
     seen, lines = set(), []

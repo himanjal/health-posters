@@ -31,11 +31,12 @@ REACH_KM = 0.15             # a summit or pass this close to the route was reach
 REACH_NEAR_KM = 0.5         # ... or this close, when the route reached its height
 TRAILHEAD_KM = 0.4          # a trailhead this close to where the hike began
 ROUTE_KM = 0.25             # a hike point this close to a route's line is on the route
-ROUTE_ON, ROUTE_COVER = 0.7, 0.6   # share of the hike on the route, and of the route walked
+ROUTE_ON, ROUTE_COVER = 0.7, 0.5   # share of the hike on the route, and of the route walked
+TREK_ON, TREK_KM, TREK_ALL = 0.55, 50.0, 0.9   # a trek on a route for a good part: share of the trek, and km or share of the route
 TOP_ALONG_KM = 1.0          # a summit or pass names a hike only this close (along the way) to its high point
 KINDS = {"peak": "Peak", "volcano": "Volcano", "hill": "Hill", "saddle": "Pass", "trail": "Trail"}
 TREKKY = re.compile(r"\b(circuit|traverse|peaks of|haute route|base camp)\b", re.I)
-TAIL = re.compile(r"\s+(trail\s*head|trailhead|trail|trekking route|trek route|trekking|trek|route|path|parking( lot)?)\.?$", re.I)
+TAIL = re.compile(r"\s+(mountain path|mountain track|tourist path|pony track|trail\s*head|trailhead|trail|trekking route|trek route|trekking|trek|route|path|parking( lot)?)\.?$", re.I)
 
 
 def _data(name):
@@ -125,26 +126,31 @@ def parks(lat, lon) -> list[str]:
 
 @lru_cache(None)
 def _routes():
-    """[(name, xs, ys, bbox)] with each route's line as points about every 100 m (lon, lat)."""
+    """[(name, [parts as (n, 2) lon/lat arrays], bbox)]; lines are filled in only when a hike is near."""
     raw = _data("routes.json.gz")
     if not raw:
         return []
     out = []
     for name, parts in json.loads(gzip.decompress(raw)):
-        xs, ys = [], []
-        for flat in parts:
-            a = np.asarray(flat, dtype=float).reshape(-1, 2) / 1e4
-            # fill in long straight pieces so the line has a point every ~100 m
-            seg = np.hypot(np.diff(a[:, 0]) * 111.32 * math.cos(math.radians(float(a[0, 1]))), np.diff(a[:, 1]) * 110.57)
-            n = np.maximum(1, np.ceil(seg / 0.1).astype(int))
-            for j in range(len(a) - 1):
-                t = np.arange(n[j]) / n[j]
-                xs.append(a[j, 0] + (a[j + 1, 0] - a[j, 0]) * t); ys.append(a[j, 1] + (a[j + 1, 1] - a[j, 1]) * t)
-            xs.append(a[-1:, 0]); ys.append(a[-1:, 1])
-        if xs:
-            x, y = np.concatenate(xs), np.concatenate(ys)
-            out.append((name, x, y, (x.min(), x.max(), y.min(), y.max())))
+        arrs = [np.cumsum(np.asarray(flat, dtype=np.int64).reshape(-1, 2), axis=0) / 1e4 for flat in parts]   # stored as steps
+        lo = min(a[:, 0].min() for a in arrs); hi = max(a[:, 0].max() for a in arrs)
+        la = min(a[:, 1].min() for a in arrs); lb = max(a[:, 1].max() for a in arrs)
+        out.append((name, arrs, (lo, hi, la, lb)))
     return out
+
+
+def _dense(arrs, ref, step=0.1):
+    """A route's points in km (x, y), with a point at least every ``step`` km along it."""
+    xs, ys = [], []
+    for a in arrs:
+        x, y = a[:, 0] * 111.32 * ref, a[:, 1] * 110.57
+        seg = np.hypot(np.diff(x), np.diff(y))
+        n = np.maximum(1, np.ceil(seg / step).astype(int))
+        j = np.repeat(np.arange(len(seg)), n)
+        t = np.arange(len(j)) - np.repeat(np.r_[0, np.cumsum(n)[:-1]], n)
+        f = t / np.repeat(n, n)
+        xs += [x[j] + (x[j + 1] - x[j]) * f, x[-1:]]; ys += [y[j] + (y[j + 1] - y[j]) * f, y[-1:]]
+    return np.concatenate(xs), np.concatenate(ys)
 
 
 def _share_near(ax, ay, bx, by, tol):
@@ -156,10 +162,15 @@ def _share_near(ax, ay, bx, by, tol):
     return float(hit.mean()) if len(ax) else 0.0
 
 
-def match_route(lat, lon) -> dict | None:
-    """The named route a hike followed: {"name", "on", "cover"}, or None. The hike must keep to the
-    route (``ROUTE_ON`` of it within ``ROUTE_KM``) and walk most of it (``ROUTE_COVER``), so a trek
-    that follows half of a longer circuit, or a day hike on a long-distance trail, isn't named for it."""
+def match_route(lat, lon, multi_day: bool = False) -> dict | None:
+    """The named route a hike followed: {"name", "on", "cover", "km"}, or None.
+
+    Sure: the hike keeps to the route (``ROUTE_ON`` of it within ``ROUTE_KM``) and walks most of it
+    (``ROUTE_COVER``), so a trek that follows half of a longer circuit, or a day hike on a
+    long-distance trail, isn't named for it. Of several, the one the hike keeps to best.
+    A trek can also be named for a route it followed for a good part (``TREK_ON`` of the trek, and
+    ``TREK_KM`` or ``TREK_ALL`` of the route): a variant of the Peaks of the Balkans is still that
+    trek, and so is Annapurna Base Camp with a side trek added."""
     R = _routes()
     lat = np.asarray(lat, dtype=float); lon = np.asarray(lon, dtype=float)
     ok = np.isfinite(lat) & np.isfinite(lon)
@@ -173,20 +184,26 @@ def match_route(lat, lon) -> dict | None:
     hx, hy = x[k], y[k]
     pad = 0.02
     x0, x1, y0, y1 = lon.min() - pad / ref, lon.max() + pad / ref, lat.min() - pad, lat.max() + pad
-    best = None
-    for name, rx, ry, (a, b, c, e) in R:
+    sure, loose = [], []
+    for name, arrs, (a, b, c, e) in R:
         if b < x0 or a > x1 or e < y0 or c > y1:
             continue
-        px, py = rx * 111.32 * ref, ry * 110.57
+        px, py = _dense(arrs, ref)
         on = _share_near(hx, hy, px, py, ROUTE_KM)
-        if on < ROUTE_ON:
+        if on < min(ROUTE_ON, TREK_ON):
             continue
         cover = _share_near(px, py, hx, hy, ROUTE_KM)
-        if cover < ROUTE_COVER:
-            continue
-        if best is None or min(on, cover) > min(best["on"], best["cover"]):
-            best = {"name": name, "on": round(on, 3), "cover": round(cover, 3)}
-    return best
+        km = cover * len(px) * 0.1                      # about how much of the route was walked
+        m = {"name": name, "on": round(on, 3), "cover": round(cover, 3), "km": round(km, 1)}
+        if on >= ROUTE_ON and cover >= ROUTE_COVER:
+            sure.append(m)
+        elif multi_day and on >= TREK_ON and (km >= TREK_KM or cover >= TREK_ALL):
+            loose.append(m)
+    if sure:
+        return max(sure, key=lambda m: (round(m["on"], 2), m["cover"]))
+    if loose:
+        return max(loose, key=lambda m: (round(m["on"], 2), m["km"]))
+    return None
 
 
 def _near_route(lat, lon, rows, P):
@@ -217,7 +234,7 @@ def _candidates(lat, lon, pad_km):
     return P, (np.concatenate(rows) if rows else np.array([], dtype=int))
 
 
-def describe(lat, lon, ele, hi: int | None = None) -> dict:
+def describe(lat, lon, ele, hi: int | None = None, multi_day: bool = False) -> dict:
     """What a route passed: {"pois": [{"kind", "name", "ele", "i", "km"}], "route", "trailhead",
     "region", "parks", "park_share"}. ``i`` is the index of the nearest route point; ``ele`` the summit's height
     when the map has it, else the route's height there."""
@@ -235,7 +252,7 @@ def describe(lat, lon, ele, hi: int | None = None) -> dict:
     if out["parks"]:
         s = np.unique(np.linspace(0, len(la) - 1, min(len(la), 30)).astype(int))
         out["park_share"] = float(np.mean([any(lb == out["parks"][0] for lb, _ in _containing("parks.json.gz", float(la[i]), float(lo[i]))) for i in s]))
-    out["route"] = match_route(la, lo)
+    out["route"] = match_route(la, lo, multi_day)
     P, rows = _candidates(la, lo, REACH_NEAR_KM)
     if not len(rows):
         return out
@@ -302,7 +319,7 @@ def trail_name(name: str) -> str:
     """A hike's name from a trail's: "Colchuck Lake Trailhead" -> "Colchuck Lake", "Lukla - Everest
     Base Camp Trekking Route" -> "Everest Base Camp", "Lakes Trail in Sequoia National Park" -> "Lakes"."""
     name = clean(name)
-    parts = [p.strip() for p in re.split(r"\s+[-–—|]\s+|\s*\(", name) if p.strip()]
+    parts = [p.strip() for p in re.split(r"\s+[-–—|]\s+|\s*\(|:\s+", name) if p.strip()]
     if len(parts) > 1:
         name = next((p for p in parts if TREKKY.search(p)), max(parts[:2], key=lambda p: (bool(TAIL.search(p)), len(p))))
     name = re.sub(r"\s+(in|at|near)\s+.*(national|state|park|forest|wilderness).*$", "", name, flags=re.I)

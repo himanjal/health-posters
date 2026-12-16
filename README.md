@@ -136,13 +136,20 @@ A list of your hikes on the left drives three views:
 - **Compare:** tick hikes to compare them. Elevation gained against hours moving puts every hike on one graph, and you
   can compare going up with coming down. Walks of the same route are marked ×N: one click compares them all, mile by mile.
 
-Hikes are **named** from map data that comes with the app, so your routes are never sent anywhere: the summit or
-mountain pass at the hike's high point (a summit counts when the route passes within 150 m of it, or within 500 m once
-the route reaches its height), else the trail or trailhead it started from, else "Near" the closest summit. A trek is
-named for a famous route it follows ("Annapurna Base Camp", "W Circuit") or its highest pass ("Trek over Kongma La").
-Walks of the same hike share a name. The data is ~850,000 named summits, passes, volcanoes and trails and ~7,000
-national parks from [Overture Maps](https://overturemaps.org) (© OpenStreetMap contributors, ODbL), and states and
-provinces from Natural Earth; see `healthposters/data/PLACES_LICENSE.md`. `packaging/build_places.py` rebuilds it.
+Hikes are **named** from map data that comes with the app, so your routes are never sent anywhere. A hike only gets a
+name when the map is sure of it:
+- **A named hiking route you followed** (from OpenStreetMap: the Manaslu Circuit, the Three Passes, the O Circuit,
+  Colchuck Lake Trail...). Most of the hike must be on the route (70%, within 250 m) and most of the route walked
+  (50%), so the O isn't mistaken for the W, which it shares half its path with, and a day on a long-distance trail
+  isn't named for the trail. A multi-day trek is also named for a route it spent most of its time on (55%) when it walked
+  50 km of it or nearly all of it: a variant of the Peaks of the Balkans, or Annapurna Base Camp with a side trek.
+- **For a day hike, the summit or pass at its high point**: within 100 m of the top's height and 1 km of it along the way.
+
+Otherwise the hike is named for where it was: the national park it was mostly in, or the state or province and the
+country ("Himachal Pradesh, India"). Walks of the same hike share a name, and your own renames always win. The data:
+about 44,000 named hiking routes (OpenStreetMap, © OpenStreetMap contributors, ODbL), 850,000 named summits, passes
+and volcanoes and 7,000 national parks ([Overture Maps](https://overturemaps.org)), and states and provinces (Natural
+Earth); see `healthposters/data/PLACES_LICENSE.md`. `packaging/build_places.py` rebuilds it.
 
 Recordings are joined into whole hikes. A recording that starts within 2 hours and 300 m of where the last one
 stopped is the same outing (an accidental stop). One that starts within 36 hours and 1 km of the last finish

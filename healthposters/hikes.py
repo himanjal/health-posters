@@ -257,7 +257,7 @@ def build(data, forced: dict | None = None) -> list[dict]:
     _repeats(hikes)
     for h in hikes:
         place = country_name(h["country"]) if h["country"] else ""
-        info = poi.describe(h["lat"], h["lon"], h["es"], h["hi"])
+        info = poi.describe(h["lat"], h["lon"], h["es"], h["hi"], h["days"] > 1)
         info["parks"] = list(dict.fromkeys(poi.short_park(p) for p in info["parks"]))
         h["place"] = {"country": place, "region": info["region"], "parks": info["parks"][:3],
                       "trailhead": poi.clean(info["trailhead"]) if info["trailhead"] else None}

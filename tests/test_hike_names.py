@@ -38,14 +38,20 @@ def test_route_names_need_the_whole_route(monkeypatch):
     # an "O" circuit (a whole loop) and a "W" route (half of it), both named
     o_la, o_lo = _loop(-72.0, -51.0, 0.15, 0, 2 * np.pi)
     w_la, w_lo = _loop(-72.0, -51.0, 0.15, 0, np.pi)
-    fake = [("O Circuit", o_lo, o_la, (o_lo.min(), o_lo.max(), o_la.min(), o_la.max())),
-            ("W Trek", w_lo, w_la, (w_lo.min(), w_lo.max(), w_la.min(), w_la.max()))]
+    fake = [("O Circuit", [np.c_[o_lo, o_la]], (o_lo.min(), o_lo.max(), o_la.min(), o_la.max())),
+            ("W Trek", [np.c_[w_lo, w_la]], (w_lo.min(), w_lo.max(), w_la.min(), w_la.max()))]
     monkeypatch.setattr(poi, "_routes", lambda: fake)
     assert poi.match_route(o_la, o_lo)["name"] == "O Circuit"       # walked the whole loop: not the W
     assert poi.match_route(w_la, w_lo)["name"] == "W Trek"          # walked half: not the O
     q_la, q_lo = _loop(-72.0, -51.0, 0.15, 0, np.pi / 4)            # a day on part of it: neither
     assert poi.match_route(q_la, q_lo) is None
+    assert poi.match_route(q_la, q_lo, multi_day=True) is None      # nor for a trek: too little of it
     assert poi.name_for({"route": {"name": "Manaslu Circuit Trek"}}, 12, 0, 5000) == "Manaslu Circuit"
+
+
+def test_bundled_routes_name_known_treks():
+    names = [r[0] for r in poi._routes()]
+    assert "Manaslu Circuit" in names and "Peaks of the Balkans" in names and "O Circuit" in names
 
 
 def test_no_sure_name_falls_back_to_the_place():
