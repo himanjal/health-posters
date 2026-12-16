@@ -13,7 +13,6 @@ import re
 import ssl
 import sys
 import threading
-import time
 import urllib.request
 
 from . import __version__
@@ -48,12 +47,12 @@ def _ver(s: str) -> tuple:
 
 
 def check(timeout: float = 4.0) -> dict | None:
-    """{'version', 'url', 'notes'} for a newer release, else None. Asked once per run, in the background."""
+    """{'version', 'url', 'notes'} for a newer release, else None. GitHub is asked once per launch, in the background."""
     if os.environ.get("HEALTHPOSTERS_NO_UPDATE_CHECK") or not packaged():
         return None
     with _lock:
-        if "done" in _state and not (_state.get("error") and time.time() - _state.get("at", 0) > 300):
-            return _state.get("newer")      # asked already (a failed ask is tried again after five minutes)
+        if "done" in _state:
+            return _state.get("newer")      # asked once at startup, and only once, even if that ask failed
         if _state.get("running"):
             return None
         _state["running"] = True
@@ -75,7 +74,7 @@ def check(timeout: float = 4.0) -> dict | None:
         else:
             error = None
         with _lock:
-            _state.update(done=True, at=time.time(), newer=newer, running=False, error=error, latest=None if error else latest)
+            _state.update(done=True, newer=newer, running=False, error=error, latest=None if error else latest)
 
     threading.Thread(target=ask, daemon=True).start()
     return None

@@ -58,7 +58,7 @@ def test_status_checking_then_done(packaged):
     assert st["newer"] is None and not st["error"]
 
 
-def test_failure_is_reported_and_retried(packaged):
+def test_asks_github_only_once_per_launch(packaged):
     calls = []
 
     def failing(req, timeout=None, context=None):
@@ -69,15 +69,11 @@ def test_failure_is_reported_and_retried(packaged):
     updates.check()
     st = _wait_done()
     assert "certificate verify failed" in st["error"] and st["newer"] is None
-    updates.check()
-    assert len(calls) == 1                                # not again straight away
-    updates._state["at"] -= 600
-    updates.check()
-    for _ in range(100):
-        if len(calls) == 2:
-            break
-        time.sleep(0.02)
-    assert len(calls) == 2                                # but again a while later
+    for _ in range(5):                                    # later page loads and polls never ask GitHub again
+        updates.check()
+        updates.status()
+    time.sleep(0.1)
+    assert len(calls) == 1
 
 
 def test_off_when_not_packaged(monkeypatch):

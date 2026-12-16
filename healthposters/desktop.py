@@ -141,7 +141,7 @@ def main():
             note.configure(text=f"Version {new['version']} is available (you have {__version__}).", foreground="#B5461D")
             get.configure(command=lambda: webbrowser.open(new["url"]))
             get.grid(column=0, row=4, columnspan=2, sticky="w", pady=(6, 0))
-        else:
+        elif updates.status()["state"] == "checking":     # local only: stop once the startup check has answered
             root.after(3000, poll)
     root.after(2000, poll)
     root.protocol("WM_DELETE_WINDOW", quit_)
