@@ -1,4 +1,4 @@
-"""Launch a built app and use it like a person would: home page, sample data, posters, the
+"""Launch a built app and use it like a person would: its own window, home page, sample data, posters, the
 dashboard (with its script and styles) and a PDF made with the computer's own Chrome.
 
     python packaging/smoke.py "dist/Health Posters.app/Contents/MacOS/Health Posters"
@@ -40,7 +40,8 @@ def main(exe):
         port = s.getsockname()[1]
     home = tempfile.mkdtemp(prefix="hp-smoke-")
     env = dict(os.environ, HEALTHPOSTERS_HOME=home, HEALTHPOSTERS_PORT=str(port), HEALTHPOSTERS_NO_UPDATE_CHECK="1",
-               BROWSER="true", PLAYWRIGHT_BROWSERS_PATH=os.path.join(home, "no-browsers"))   # PDFs must use the system Chrome
+               BROWSER="true", PLAYWRIGHT_BROWSERS_PATH=os.path.join(home, "no-browsers"),   # PDFs must use the system Chrome
+               HEALTHPOSTERS_WINDOW_LOG=os.path.join(home, "window.log"))
     proc = subprocess.Popen([exe], env=env)
     base = f"http://127.0.0.1:{port}"
     try:
@@ -90,6 +91,13 @@ def main(exe):
         check(len(d.get("pts", [])) > 50, "a hike's route and profile")
         st, ct, body, _ = get(f"{job}/file/{posters[0]}.pdf", timeout=180)
         check(st == 200 and body[:4] == b"%PDF", f"PDF made with this computer's Chrome ({len(body)} bytes)")
+        log = os.path.join(home, "window.log")
+        for _ in range(60):
+            if os.path.exists(log) and "127.0.0.1" in open(log, encoding="utf-8").read():
+                break
+            time.sleep(1)
+        check(os.path.exists(log), "the app's own window opened and showed the start page"
+              + (f" ({open(log, encoding='utf-8').read().strip()})" if os.path.exists(log) else ""))
         print("all good")
     finally:
         proc.terminate()

@@ -20,6 +20,16 @@ try:                                    # PDF/PNG: Playwright drives the Chrome 
     hidden += collect_submodules("playwright")
 except Exception:
     pass
+try:                                    # the app's own window: WebKit on a Mac, Edge WebView2 on Windows
+    import webview  # noqa: F401
+    datas += collect_data_files("webview", subdir="js")
+    if sys.platform == "darwin":
+        hidden += ["webview.platforms.cocoa"]
+    elif sys.platform == "win32":
+        datas += collect_data_files("webview", subdir="lib")
+        hidden += ["webview.platforms.winforms", "webview.platforms.edgechromium", "clr"]
+except ImportError:
+    pass
 
 a = Analysis([os.path.join(HERE, "launch.py")], pathex=[os.path.dirname(HERE)], datas=datas, hiddenimports=hidden,
              excludes=["matplotlib", "scipy", "IPython", "pytest", "PIL"], noarchive=False)
