@@ -172,8 +172,8 @@
       if (j.pages.length > 1) {
         const bar = el("div", { class: "pagebar" }, `Page ${i + 1} of ${j.pages.length}`);
         if (document.body.dataset.canExport === "1") bar.append(
-          el("a", { class: "btn ghost", href: `${API}/export/${state.view}.pdf?${query()}&page=${i}` }, "PDF"),
-          el("a", { class: "btn ghost", href: `${API}/export/${state.view}.png?${query()}&page=${i}` }, "PNG"));
+          el("a", { class: "btn ghost", download: "", href: `${API}/export/${state.view}.pdf?${query()}&page=${i}` }, "PDF"),
+          el("a", { class: "btn ghost", download: "", href: `${API}/export/${state.view}.png?${query()}&page=${i}` }, "PNG"));
         pages.append(bar);
       }
       pages.append(frame);

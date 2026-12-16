@@ -183,12 +183,16 @@ The app can be packaged as a normal double-click app for Mac (Apple Silicon) and
    steps (`packaging/RELEASE_NOTES.md`). Each merge takes the next patch version after the latest tag (v0.2.2 →
    v0.2.3); label the pull request `release:minor` or `release:major` for a bigger step, or `release:skip` for no
    release. To publish an exact version, push a tag instead, for example `git tag v1.0.0 && git push origin v1.0.0`.
-2. Send your friend the release link. They unzip, double-click **Health Posters**, and their browser opens on the
-   drop page. The app isn't signed by Apple or Microsoft, so the first launch shows a one-time warning; the release
+2. Send your friend the download page, [himanjal.github.io/health-posters](https://himanjal.github.io/health-posters/)
+   (from `site/`, published by the **Download page** workflow once Pages is set to *GitHub Actions* in the
+   repository settings). It offers the Mac or Windows zip to match their computer. They unzip, double-click
+   **Health Posters**, and the app opens in its own window on the drop page. The app isn't signed by Apple or Microsoft, so the first launch shows a one-time warning; the release
    notes explain how to get past it.
 3. When you publish a newer tag, the app tells them a new version is available and links to it.
 
-The app is the same web app in a small window (`healthposters app` runs it that way from source). PDF and PNG use
+The app is the same web app in a window of its own (the system's web view, through `pywebview`: WebKit on a Mac,
+Edge WebView2 on Windows). Closing the window quits. Without a web view it falls back to your browser and a small
+window with Quit. `healthposters app` runs it from source (`pip install -e ".[app]"` for the window). PDF and PNG use
 the Chrome or Edge already on the computer. It makes one network request of its own, to GitHub's releases API to
 look for updates (set `HEALTHPOSTERS_NO_UPDATE_CHECK=1` to turn that off); health data never leaves the computer.
 To build locally: `pip install pyinstaller pillow && python packaging/make_icon.py && pyinstaller packaging/healthposters.spec`.
