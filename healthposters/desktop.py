@@ -1,5 +1,6 @@
-"""The double-click app: starts the local web app, opens the browser, and shows a small window
-to reopen it or quit. Everything runs on this computer; nothing is uploaded anywhere."""
+"""The double-click app: starts the local web app and shows it in its own window (the system's web view:
+WebKit on a Mac, Edge WebView2 on Windows). Closing the window quits. Where there is no web view, it falls
+back to the web browser and a small window to reopen it or quit. Everything runs on this computer."""
 from __future__ import annotations
 
 import os
@@ -43,15 +44,65 @@ def serve(port: int):
     return srv
 
 
+def _webview():
+    """pywebview, if this computer can show the app in its own window; else None."""
+    if os.environ.get("HEALTHPOSTERS_USE_BROWSER"):     # use the web browser instead
+        return None
+    try:
+        import webview
+        if os.name == "nt":                            # without the WebView2 runtime pywebview would use Internet Explorer
+            from webview.platforms import winforms
+            if winforms.renderer != "edgechromium":
+                return None
+        elif sys.platform != "darwin":
+            return None                                # Linux: GTK/Qt web views are rarely installed; use the browser
+        return webview
+    except Exception:
+        return None
+
+
+def _window(webview, url: str) -> bool:
+    """Show the app in its own window until it is closed. False if the window couldn't be shown."""
+    from webview.menu import Menu, MenuAction
+    webview.settings["ALLOW_DOWNLOADS"] = True                   # posters and zips: a Save dialog
+    webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True    # links that open a new tab go to the web browser
+    win = webview.create_window("Health Posters", url, width=1320, height=880, min_size=(860, 600),
+                                text_select=True, background_color="#F4F0E8")
+
+    log = os.environ.get("HEALTHPOSTERS_WINDOW_LOG")     # the launch test checks that the window showed the app
+    if log:
+        def loaded():
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(f"loaded {win.get_current_url()}\n")
+        win.events.loaded += loaded
+
+    def in_browser():
+        webbrowser.open(win.get_current_url() or url)
+    menu = [Menu("Health Posters", [MenuAction("Start page", lambda: win.load_url(url)),
+                                    MenuAction("Open this page in your web browser", in_browser)])]
+    home = os.path.expanduser(os.environ.get("HEALTHPOSTERS_HOME", "~/.healthposters"))
+    try:
+        webview.start(menu=menu, private_mode=False, storage_path=os.path.join(home, "window"))
+    except Exception:
+        return False
+    return True
+
+
 def main():
     forced = os.environ.get("HEALTHPOSTERS_PORT")      # tests pick their own port
+    wv = _webview()
     if not forced and _ours(PREFERRED_PORT):           # already open: just show it again
-        webbrowser.open(f"http://127.0.0.1:{PREFERRED_PORT}/")
+        url = f"http://127.0.0.1:{PREFERRED_PORT}/"
+        if not (wv and _window(wv, url)):
+            webbrowser.open(url)
         return
     port = int(forced) if forced else _free_port()
     srv = serve(port)
     url = f"http://127.0.0.1:{port}/"
     updates.check()
+    if wv and _window(wv, url):                        # the window was closed: quit
+        srv.shutdown()
+        return
     threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:
         import tkinter as tk

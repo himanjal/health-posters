@@ -13,6 +13,8 @@ A page for every hiking workout with a GPS route (**Your hikes →** on the resu
 - Hover the elevation profile for the height at any point, or drag across it to measure a stretch.
 
 ### New in this version
+- **One window.** The app now opens in a window of its own, instead of a small window plus a tab in your web browser. Closing it quits.
+- **A download page** that picks the right app for your computer: https://himanjal.github.io/health-posters/
 - **How I walk**, a new poster: your walking speed over the years, how long your stride is, how steady and even your steps are, how fast you climb stairs, and your heart rate on walks at your usual pace, each with how it has changed since your first year. It uses the walking measures your iPhone records on its own while it's in your pocket.
 - **A new home page:** drop your export and watch a bar fill as it is read. It asks only for your name, and that is optional: your home country and units are worked out from your data, and you can change them on the results page.
 - **Nothing leaves your computer, now not even a font request.** The app no longer loads its typeface from Google: it is built in, and every poster file carries it too, so the app works with no internet. Every page now says plainly that your data stays on this computer.
@@ -31,7 +33,7 @@ If you loaded your export with an older version, delete it on the results page a
 2. Double-click **Health Posters**. The first time, Windows may say it "protected your PC": click **More info → Run anyway**.
 
 ### Using it
-- The app opens a small window and your web browser. Drop your export onto the page, add your name and home country, and wait a minute or two.
+- The app opens in its own window. Drop your export onto it, add your name and home country, and wait a minute or two.
 - To get your export: on your iPhone, open **Health → your picture (top right) → Export All Health Data**, then AirDrop or save **export.zip** to your computer.
 - Downloading posters as PDF or PNG uses **Google Chrome** or **Microsoft Edge**, so have one of them installed.
-- Keep the small window open while you use it; click **Quit** when you're done. When a new version comes out, the app tells you.
+- Close the window when you're done: that quits the app. **Health Posters → Open this page in your web browser** shows the same page in your browser if you prefer. When a new version comes out, the app tells you.

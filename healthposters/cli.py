@@ -8,7 +8,7 @@ import sys
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="healthposters", description="Infographic posters from Apple Health or Garmin exports.")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("app", help="Run as the desktop app: a small window, and the web app in your browser")
+    sub.add_parser("app", help="Run as the desktop app, in its own window")
     s = sub.add_parser("serve", help="Run the local web app")
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--host", default="127.0.0.1")

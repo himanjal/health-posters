@@ -318,7 +318,7 @@ EXPLORE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
   <section class="panel" id="settings-panel"><h2>Settings for this view</h2><div id="settings"></div></section>
   <section class="panel" id="export-panel"><h2>Take it with you</h2>
     <p class="muted">This view as it is now, with your filters and settings, as an 18×24 in poster.</p>
-    <div class="row"><a id="dl-pdf" class="btn" href="#">PDF</a><a id="dl-png" class="btn" href="#">PNG 300 DPI</a><a id="dl-link" class="btn ghost" href="#">Copy link</a></div>
+    <div class="row"><a id="dl-pdf" class="btn" href="#" download>PDF</a><a id="dl-png" class="btn" href="#" download>PNG 300 DPI</a><a id="dl-link" class="btn ghost" href="#">Copy link</a></div>
   </section>
 </aside>
 </div>

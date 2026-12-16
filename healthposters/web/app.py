@@ -492,6 +492,8 @@ async function walk(entry,prefix){
 zone.addEventListener('click',e=>{if(e.target.id!=='pickdir')input.click()});
 zone.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();input.click()}});
 document.getElementById('pickdir').addEventListener('click',e=>{e.preventDefault();e.stopPropagation();dir.click()});
+// the Mac app's window can only pick files, not folders (a folder can still be dropped)
+if(/Mac/.test(navigator.platform)&&!/Safari\//.test(navigator.userAgent)&&!/Chrome|Firefox|Edg/.test(navigator.userAgent))document.getElementById('pickdir').parentNode.replaceChild(document.createTextNode('a folder can be dropped too'),document.getElementById('pickdir'));
 input.addEventListener('change',()=>take([...input.files].map(f=>({file:f,path:f.name}))));
 dir.addEventListener('change',()=>take([...dir.files].map(f=>({file:f,path:f.webkitRelativePath||f.name}))));
 ['dragenter','dragover'].forEach(t=>zone.addEventListener(t,e=>{e.preventDefault();zone.classList.add('over')}));
@@ -661,9 +663,9 @@ if(s.status!=='loading'&&s.status!=='building'){clearInterval(t);location.reload
 <div class="card" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:18px;background:var(--ink);color:#fff;border:0">
 <div style="flex:1;min-width:260px"><b style="font-size:20px">Explore your data</b><br><span style="opacity:.8">Every poster as a live dashboard: filter by dates, places and weekdays, tune each view, hover for details and click any day to see everything recorded on it.</span></div>
 <div class="row"><a class="btn acc" href="/jobs/{{jid}}/explore">Open the dashboard →</a>{% if s.tracks %}<a class="btn alt" href="/jobs/{{jid}}/hikes">Your hikes →</a>{% endif %}</div></div>
-<div class="row" style="margin-bottom:18px"><a class="btn alt" href="/jobs/{{jid}}/all.zip?dpi=150">Download all (PDF + PNG)</a><a class="btn alt" href="/jobs/{{jid}}/all.zip?dpi=300">Download all, print quality (300 DPI)</a></div>
+<div class="row" style="margin-bottom:18px"><a class="btn alt" href="/jobs/{{jid}}/all.zip?dpi=150" download>Download all (PDF + PNG)</a><a class="btn alt" href="/jobs/{{jid}}/all.zip?dpi=300" download>Download all, print quality (300 DPI)</a></div>
 <div class="grid">{% for p in m.posters %}<div class="tile"><a class="thumb" href="/jobs/{{jid}}/poster/{{p}}.html" target="_blank" data-poster="{{p}}" data-i="{{loop.index0}}" aria-label="View {{ p.replace('-',' ') }}"><iframe src="/jobs/{{jid}}/poster/{{p}}.html" title="{{p}}" loading="lazy" tabindex="-1"></iframe></a>
-<div class="row"><b style="flex:1">{{ p.replace('-',' ')|capitalize }}</b><a class="btn alt" href="/jobs/{{jid}}/file/{{p}}.pdf">PDF</a><a class="btn alt" href="/jobs/{{jid}}/file/{{p}}.png?dpi=300">PNG</a></div></div>{% endfor %}</div>
+<div class="row"><b style="flex:1">{{ p.replace('-',' ')|capitalize }}</b><a class="btn alt" href="/jobs/{{jid}}/file/{{p}}.pdf" download>PDF</a><a class="btn alt" href="/jobs/{{jid}}/file/{{p}}.png?dpi=300" download>PNG</a></div></div>{% endfor %}</div>
 {% set skipped = m.catalogue|selectattr('available','equalto',false)|list %}
 {% if skipped %}<h2>Not made from this export</h2><ul class="clean">{% for c in skipped %}<li><b>{{ c.title }}</b>: {{ c.reason }}</li>{% endfor %}</ul>{% endif %}
 {% if m.gaps %}<h2>Stretches with no recorded location</h2>
