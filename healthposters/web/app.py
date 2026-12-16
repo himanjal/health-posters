@@ -447,12 +447,12 @@ INDEX = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name
 </form>
 <div class="fan" aria-label="Some of the posters it makes, from sample data">
 <div class="table">
-<img src="/static/home/steps.jpg" alt="Every day, every step" style="left:0;top:58px;transform:rotate(-8deg)">
-<img src="/static/home/week.jpg" alt="The week, hour by hour" style="left:138px;top:16px;transform:rotate(-2.5deg);z-index:2">
+<img src="/static/home/week.jpg" alt="The week, hour by hour" style="left:0;top:58px;transform:rotate(-8deg)">
+<img src="/static/home/workouts.jpg" alt="Every workout" style="left:138px;top:16px;transform:rotate(-2.5deg);z-index:2">
 <img src="/static/home/walking.jpg" alt="How I walk" style="left:282px;top:38px;transform:rotate(3deg);z-index:3">
 <img src="/static/home/wrapped.jpg" alt="Year wrapped" style="left:416px;top:88px;transform:rotate(8.5deg);z-index:1">
 </div>
-<div class="tags"><span>Every day, every step</span><span>The week, hour by hour</span><span>How I walk</span><span>Year wrapped</span><span>+ {{ n_posters - 4 }} more</span></div>
+<div class="tags"><span>The week, hour by hour</span><span>Every workout</span><span>How I walk</span><span>Year wrapped</span><span>+ {{ n_posters - 4 }} more</span></div>
 </div></div>
 {% if jobs %}<h2>Your exports</h2><ul class="clean exports">{% for jid,m in jobs %}<li><a href="/jobs/{{jid}}">{{ m.get('name','export') }}</a><span class="muted">{{ (m.get('summary') or {}).get('first_day','') }} – {{ (m.get('summary') or {}).get('last_day','') }}{% if m.get('status') != 'ready' %} · {{ m.get('status') }}{% endif %}</span></li>{% endfor %}</ul>{% endif %}
 <p class="foot">v{{version}}{% if not update %} · up to date{% endif %} · the pictures above are made from sample data</p>

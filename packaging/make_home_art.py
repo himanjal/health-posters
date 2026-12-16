@@ -22,7 +22,7 @@ from healthposters.posters.base import place_info  # noqa: E402
 from healthposters.render import write  # noqa: E402
 
 OUT = os.path.join(os.path.dirname(HERE), "healthposters", "web", "static", "home")
-POSTERS = [("steps_barcode", "steps"), ("week_clock", "week"), ("walking", "walking"), ("wrapped", "wrapped")]
+POSTERS = [("week_clock", "week"), ("workouts", "workouts"), ("walking", "walking"), ("wrapped", "wrapped")]
 
 
 def main():
