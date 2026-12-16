@@ -122,13 +122,34 @@ A list of your hikes on the left drives three views:
 
 
 - **All hikes:** climbing rate hike by hike, with a trend line; climbing rate by altitude band (every 1,000, 3,000 or
-  5,000 ft, or 300, 1,000 or 1,500 m), one line per year; average heart rate hike by hike; and totals year by year.
+  5,000 ft, or 300, 1,000 or 1,500 m above sea level), year by year, one line per band; **how high, each day**, one
+  stem per hiking day up to the highest point you stood on, coloured by region, with your biggest hikes labelled; average heart rate hike by hike; and totals year by year. Hover any
+  dot for the hike (name, distance, climbing, top) and click it to open the hike.
 - **One hike:** the route map (zoom with the buttons, a pinch or ⌘/Ctrl-scroll; nights are numbered; a dashed line is a
   ride or a stretch where the recording was paused) and the elevation profile, linked (hover one to see the spot on the other, with
   distance, time, elevation, heart rate, pace and grade), mile or kilometre splits, heart-rate zones, time going up
-  against time coming down and, for a trek, each day with where you slept. **Rename** a hike to give it a name.
+  against time coming down and, for a trek, each day with where you slept. Hover the profile for the distance and height
+  at that spot; **drag across it** to measure a stretch (distance, climbing up and down, average grade, moving time),
+  which is also drawn on the map. Summits and passes on the way are marked on the map and the profile with their
+  heights, and the header gives the national park, state or province, country and trailhead. **Rename** a hike to give
+  it your own name.
 - **Compare:** tick hikes to compare them. Elevation gained against hours moving puts every hike on one graph, and you
   can compare going up with coming down. Walks of the same route are marked ×N: one click compares them all, mile by mile.
+
+Hikes are **named** from map data that comes with the app, so your routes are never sent anywhere. A hike only gets a
+name when the map is sure of it:
+- **A named hiking route you followed** (from OpenStreetMap: the Manaslu Circuit, the Three Passes, the O Circuit,
+  Colchuck Lake Trail...). Most of the hike must be on the route (70%, within 250 m) and most of the route walked
+  (50%), so the O isn't mistaken for the W, which it shares half its path with, and a day on a long-distance trail
+  isn't named for the trail. A multi-day trek is also named for a route it spent most of its time on (55%) when it walked
+  50 km of it or nearly all of it: a variant of the Peaks of the Balkans, or Annapurna Base Camp with a side trek.
+- **For a day hike, the summit or pass at its high point**: within 100 m of the top's height and 1 km of it along the way.
+
+Otherwise the hike is named for where it was: the national park it was mostly in, or the state or province and the
+country ("Himachal Pradesh, India"). Walks of the same hike share a name, and your own renames always win. The data:
+about 44,000 named hiking routes (OpenStreetMap, © OpenStreetMap contributors, ODbL), 850,000 named summits, passes
+and volcanoes and 7,000 national parks ([Overture Maps](https://overturemaps.org)), and states and provinces (Natural
+Earth); see `healthposters/data/PLACES_LICENSE.md`. `packaging/build_places.py` rebuilds it.
 
 Recordings are joined into whole hikes. A recording that starts within 2 hours and 300 m of where the last one
 stopped is the same outing (an accidental stop). One that starts within 36 hours and 1 km of the last finish
@@ -156,9 +177,11 @@ healthposters serve                         # then upload it, or click "Try it w
 
 The app can be packaged as a normal double-click app for Mac (Apple Silicon) and Windows, built by GitHub:
 
-1. Push a version tag, for example `git tag v0.2.0 && git push origin v0.2.0`. The **Build the app** workflow
-   tests, builds `HealthPosters-Mac.zip` and `HealthPosters-Windows.zip`, and publishes them on the repository's
-   Releases page with install steps (`packaging/RELEASE_NOTES.md`). You can also run it by hand from the Actions tab.
+1. Merge a pull request into `main`. The **Build the app** workflow tests, builds `HealthPosters-Mac.zip` and
+   `HealthPosters-Windows.zip`, and publishes them as a new release on the repository's Releases page with install
+   steps (`packaging/RELEASE_NOTES.md`). Each merge takes the next patch version after the latest tag (v0.2.2 →
+   v0.2.3); label the pull request `release:minor` or `release:major` for a bigger step, or `release:skip` for no
+   release. To publish an exact version, push a tag instead, for example `git tag v1.0.0 && git push origin v1.0.0`.
 2. Send your friend the release link. They unzip, double-click **Health Posters**, and their browser opens on the
    drop page. The app isn't signed by Apple or Microsoft, so the first launch shows a one-time warning; the release
    notes explain how to get past it.

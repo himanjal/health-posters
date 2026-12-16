@@ -25,7 +25,9 @@ import math
 import numpy as np
 import pandas as pd
 
+from . import poi
 from .geo import country_name, latlon_country
+from .geo import region as geo_region
 
 SPLIT_GAP, SPLIT_DIST = 2 * 3600, 0.3      # seconds, km
 TREK_GAP, TREK_DIST = 36 * 3600, 1.0
@@ -256,8 +258,28 @@ def build(data, forced: dict | None = None) -> list[dict]:
     _repeats(hikes)
     for h in hikes:
         place = country_name(h["country"]) if h["country"] else ""
-        kind = f"{h['days']}-day trek" if h["days"] > 1 else "Hike"
-        h["default_name"] = kind + (f" in {place}" if place else "")
+        info = poi.describe(h["lat"], h["lon"], h["es"], h["hi"], h["days"] > 1)
+        info["parks"] = list(dict.fromkeys(poi.short_park(p) for p in info["parks"]))
+        h["place"] = {"country": place, "region": info["region"], "parks": info["parks"][:3],
+                      "trailhead": poi.clean(info["trailhead"]) if info["trailhead"] else None}
+        h["pois"] = info["pois"]
+        h["place"]["route"] = info["route"]
+        h["region"] = geo_region(h["country"]) if h["country"] else "Unknown"
+        # each day's high point: [local time there, height]
+        h["dayTops"] = []
+        for a, b in h["dayidx"]:
+            j = a + int(np.nanargmax(h["es"][a:b + 1]))
+            h["dayTops"].append([round(float(h["t"][j] + h["off"])), round(float(h["es"][j]), 1)])
+        h["default_name"] = poi.name_for(info, h["days"], h["hi"], h["top"], h["d"]) or poi.place_name(info, place)
+    # the same hike walked again has one name: the one its longest walk earned
+    by_route = {}
+    for h in hikes:
+        by_route.setdefault(h["route"], []).append(h)
+    for hs in by_route.values():
+        if len(hs) > 1:
+            ref = max(hs, key=lambda h: h["dist"])["default_name"]
+            for h in hs:
+                h["default_name"] = ref
     hikes.sort(key=lambda h: h["start_local"], reverse=True)
     data.__dict__["_hikes"] = (key, hikes)
     return hikes
@@ -377,7 +399,7 @@ def _repeats(hikes):
 
 # ---------- what the page gets
 SUMMARY = ("id", "route", "repeats", "date", "days", "dist", "up", "down", "mv", "elapsed", "top", "vam", "aT", "aUp", "dT", "dDn",
-           "hrAvg", "hrMax", "bands", "country", "start_local", "climb_from")
+           "hrAvg", "hrMax", "bands", "country", "start_local", "climb_from", "place", "region", "dayTops")
 
 
 def summary(h, names: dict) -> dict:
@@ -425,4 +447,8 @@ def detail(h, names: dict, max_points: int = 5000) -> dict:
     out["transfers"] = [{"i": pos[i], "km": round(km, 2)} for i, km in h["transfers"]]
     out["gaps"] = [pos[i] for i in h["gaps"][:300]]
     out["recs"] = [dict(r) for r in h["recs"]]
+    # summits and passes on the way, each at its nearest kept point
+    kk = np.asarray(k)
+    out["pois"] = [{"kind": p["kind"], "name": poi.clean(p["name"]), "ele": round(p["ele"], 1),
+                    "i": int(np.clip(np.searchsorted(kk, p["i"]), 0, len(kk) - 1))} for p in h.get("pois", [])[:40]]
     return out

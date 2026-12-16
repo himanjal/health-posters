@@ -84,6 +84,8 @@ def main(exe):
             check(st == 200 and len(body) > 1000, f"hikes page {a} served ({len(body)} bytes)")
         hk = json.loads(get(job + "/api/hikes")[2])["hikes"]
         check(len(hk) > 20, f"{len(hk)} hikes listed")
+        named = [h["name"] for h in hk if (h.get("place") or {}).get("region") and not h["name"].startswith(("Hike in", "Near "))]
+        check(len(named) >= 3, f"hikes named from the bundled map data: {', '.join(sorted(set(named))[:4])}")
         d = json.loads(get(f"{job}/api/hikes/{hk[0]['id']}")[2])
         check(len(d.get("pts", [])) > 50, "a hike's route and profile")
         st, ct, body, _ = get(f"{job}/file/{posters[0]}.pdf", timeout=180)
