@@ -39,7 +39,7 @@ def register(app, job_dir, meta, save_meta):
             reason = ("This export was read by an older version of the app, before hikes kept their times. Delete it on the results page and load the export again."
                       if hiking and all(t.t is None for t in hiking) else
                       "No hiking workouts with a GPS route in this export.")
-        units = (m.get("options") or {}).get("units", "imperial")
+        units = (m.get("options") or {}).get("units") or "imperial"
         return jsonify({"units": units, "hikes": [HK.summary(h, names) for h in hs], "reason": reason, "name": m.get("name", "")})
 
     @app.get("/jobs/<jid>/api/hikes/<hid>")
@@ -86,10 +86,10 @@ def register(app, job_dir, meta, save_meta):
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hikes · {{ m.get('name','') }}</title>
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&display=swap" rel="stylesheet">
+<link href="/static/fonts/dmsans.css" rel="stylesheet">
 <link rel="stylesheet" href="{{ url_for('asset', name='hikes.css') }}?v={{ version }}"></head>
 <body data-jid="{{ jid }}">
-<div class="top"><div><a class="back" href="/jobs/{{ jid }}">← Posters</a> · <a class="back" href="/jobs/{{ jid }}/explore">Dashboard</a>
+<div class="top"><div><a class="back" href="/jobs/{{ jid }}">← Posters</a> · <a class="back" href="/jobs/{{ jid }}/explore">Dashboard</a> · <span class="private" title="Your hikes are read and shown on this computer and never uploaded"><svg class="lock" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7.5" rx="1.6" fill="currentColor"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>On this computer only</span>
 <h1 id="title">Hikes</h1><div class="sub" id="lede">Loading your hikes…</div></div>
 <div class="tabs" role="group" aria-label="View" id="tabs"></div></div>
 <div class="shell">

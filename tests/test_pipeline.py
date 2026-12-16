@@ -245,18 +245,20 @@ def test_upload_folder_files_and_required_fields(apple, tmp_path, monkeypatch):
     c = webapp.create_app().test_client()
     page = c.get("/").data.decode()
     assert 'id="drop"' in page and 'name="path"' not in page
-    assert 'id="person" name="person"' in page and "required" in page.split('id="person"')[1].split(">")[0]
+    assert 'id="person" name="person"' in page and "required" not in page.split('id="person"')[1].split(">")[0]
+    assert 'id="bars"' in page and page.count("/static/home/") >= 4
+    assert "googleapis" not in page and "gstatic" not in page and "never leaves this computer" in page
+    assert c.get("/static/fonts/dmsans-latin.woff2").status_code == 200
     z = zipfile.ZipFile(apple)
     members = {n: z.read(n) for n in z.namelist() if not n.endswith("/")}
 
     def post(files, **form):
         data = {"export": [(io.BytesIO(b), n) for n, b in files.items()], "units": "metric", **form}
         return c.post("/jobs", data=data, content_type="multipart/form-data")
-    # name and home are required
-    r = post({"export.zip": open(apple, "rb").read()}, person="A")
-    assert r.status_code == 302 and "error=" in r.headers["Location"]
-    r = post({"export.zip": open(apple, "rb").read()}, home="US")
-    assert "error=" in r.headers["Location"]
+    # name and home are optional: home and units are guessed from the data
+    r = post({"export.zip": open(apple, "rb").read()}, units="")
+    assert r.status_code == 302 and "error=" not in r.headers["Location"]
+    gid = r.headers["Location"].rstrip("/").split("/")[-1]
     # not an export
     r = post({"photo.jpg": b"x"}, person="A", home="US")
     assert "error=" in r.headers["Location"]
@@ -275,6 +277,24 @@ def test_upload_folder_files_and_required_fields(apple, tmp_path, monkeypatch):
         from healthposters.web.explore import load_job_data
         data = load_job_data(jid, webapp._job_dir, webapp._meta)
         assert len(data.tracks) == 8          # route files found either way
+    # the job sent without a home or units got both guessed from the data
+    m = webapp._meta(gid)
+    assert m["status"] == "ready" and set(m["guessed"]) == {"home", "units"}
+    assert m["options"]["home"] and m["options"]["units"] in ("imperial", "metric")
+    assert "the country with the most days in your data" in c.get(f"/jobs/{gid}").data.decode()
+
+
+def test_guess_settings():
+    import pandas as pd
+    from types import SimpleNamespace
+    from healthposters.web.app import _guess_settings
+    d = SimpleNamespace(places=pd.DataFrame({"country": ["DE", "DE", "US"]}))
+    o = {"home": "", "units": None}
+    assert set(_guess_settings(d, o)) == {"home", "units"} and o == {"home": "DE", "units": "metric"}
+    o = {"home": "GB", "units": None}
+    assert _guess_settings(d, o) == ["units"] and o["units"] == "imperial"
+    o = {"home": "FR", "units": "metric"}
+    assert _guess_settings(d, o) == [] and o["home"] == "FR"
 
 
 def test_wrapped_compares_with_the_year_before(apple):
@@ -286,3 +306,26 @@ def test_wrapped_compares_with_the_year_before(apple):
     assert "vs 2024" in last and ("▲" in last or "▼" in last or "same as 2024" in last)
     # 2025 isn't over, so it is compared with the same dates of 2024, and says so
     assert "over the same dates (1 Jan – 14 May)" in last
+
+
+def test_poster_files_need_no_internet():
+    """Poster files embed their font, so opening or rendering one never contacts another site."""
+    from healthposters.render import standalone
+    html = standalone("<div class='poster'>x</div>")
+    assert "googleapis" not in html and "gstatic" not in html and "data:font/woff2;base64," in html
+
+
+def test_desktop_reuses_only_the_same_version(monkeypatch):
+    """A new app must not show the pages of an older copy still running on the usual port."""
+    import threading
+    from werkzeug.serving import make_server
+    from healthposters import desktop
+    from healthposters.web.app import create_app
+    srv = make_server("127.0.0.1", 0, create_app(), threaded=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert desktop._ours(srv.port)
+        monkeypatch.setattr(desktop, "__version__", "0.0.1")
+        assert not desktop._ours(srv.port)
+    finally:
+        srv.shutdown()

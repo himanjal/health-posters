@@ -67,7 +67,7 @@ def _parse_lines(text: str, n: int) -> list[tuple]:
 
 
 def _opts_from(form) -> dict:
-    return {"person": form.get("person", "").strip()[:40], "units": form.get("units", "imperial"),
+    return {"person": form.get("person", "").strip()[:40], "units": form.get("units") if form.get("units") in ("imperial", "metric") else None,
             "home": (form.get("home") or "").strip().upper()[:2] or None,
             "overrides": [(a, b, c) for a, b, c in _parse_lines(form.get("overrides", ""), 3)],
             "chapters": [(n, a, b) for n, a, b in _parse_lines(form.get("chapters", ""), 3)],
@@ -130,7 +130,7 @@ def _build(jid):
     if os.path.exists(tl):
         extra = pd.read_pickle(tl)
     data = data.with_places(o.get("home"), o.get("overrides"), extra)
-    opts = Options(units=o.get("units", "imperial"), person=o.get("person", ""), chapters=o.get("chapters", []),
+    opts = Options(units=o.get("units") or "imperial", person=o.get("person", ""), chapters=o.get("chapters", []),
                    events=[tuple(e) for e in o.get("events", [])])
     pages = generate(data, opts)
     out = os.path.join(d, "out")
@@ -141,6 +141,24 @@ def _build(jid):
                gaps=gaps, built=time.time())
 
 
+IMPERIAL = {"US", "GB", "LR", "MM"}       # where distances are usually in miles
+
+
+def _guess_settings(data, o: dict) -> list[str]:
+    """Fill in what the home page no longer asks: home country (where most recorded days were)
+    and units (miles there, kilometres elsewhere). Changes ``o`` and returns the keys it guessed."""
+    out = []
+    if not o.get("home"):
+        c = data.places.country.dropna() if not data.places.empty and "country" in data.places else pd.Series(dtype=object)
+        if len(c):
+            o["home"] = str(c.value_counts().index[0])
+            out.append("home")
+    if o.get("units") not in ("imperial", "metric"):
+        o["units"] = "imperial" if (o.get("home") or "US") in IMPERIAL else "metric"
+        out.append("units")
+    return out
+
+
 def _run(jid, path):
     def progress(msg, frac=None):
         _save_meta(jid, status="loading", message=msg, progress=frac)
@@ -149,16 +167,34 @@ def _run(jid, path):
         data = load(path, progress=progress)
         with open(os.path.join(_job_dir(jid), "data.pkl"), "wb") as f:
             pickle.dump(data, f)
+        o = dict(_meta(jid).get("options") or {})
+        guessed = _guess_settings(data, o)
+        if guessed:
+            _save_meta(jid, options=o, guessed=guessed)
         _save_meta(jid, message="Drawing posters", progress=0.97)
         _build(jid)
     except Exception as e:  # show the error on the page
         _save_meta(jid, status="error", message=f"{type(e).__name__}: {e}", trace=traceback.format_exc())
 
 
+def _strip() -> list:
+    """The sample year of steps drawn in the home page's drop zone (made by packaging/make_home_art.py)."""
+    try:
+        with open(os.path.join(os.path.dirname(__file__), "static", "home", "strip.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
 def create_app() -> Flask:
     app = Flask(__name__)
     app.jinja_env.filters["country_name"] = country_name
     app.config["MAX_CONTENT_LENGTH"] = None
+
+    @app.after_request
+    def _stamp(resp):                # lets a newly opened app tell whether this server is the same version
+        resp.headers["X-Health-Posters"] = __version__
+        return resp
     os.makedirs(JOBS, exist_ok=True)
     from . import explore
     explore.register(app, _job_dir, _meta)
@@ -176,7 +212,8 @@ def create_app() -> Flask:
                 continue
         from .. import updates
         updates.check()
-        return render_template_string(INDEX, jobs=jobs, countries=countries, country_name=country_name,
+        from ..posters import REGISTRY
+        return render_template_string(INDEX, jobs=jobs, countries=countries, country_name=country_name, strip=_strip(), n_posters=len(REGISTRY),
                                       pw=playwright_ok(), version=__version__, update=updates.result())
 
     @app.post("/jobs")
@@ -190,8 +227,6 @@ def create_app() -> Flask:
             form["home"] = (form.get("home") or "").strip() or "US"
         elif not files:
             return redirect(url_for("index", error="Drop your export (the zip, or the unzipped folder) onto the page first."))
-        elif not (form.get("person") or "").strip() or not (form.get("home") or "").strip():
-            return redirect(url_for("index", error="Add the name for the posters and your home country."))
         jid = uuid.uuid4().hex[:12]
         d = _job_dir(jid)
         os.makedirs(d)
@@ -211,7 +246,7 @@ def create_app() -> Flask:
 
     @app.get("/jobs/<jid>")
     def job(jid):
-        return render_template_string(JOB, jid=jid, m=_meta(jid), countries=countries, country_name=country_name,
+        return render_template_string(JOB, jid=jid, m=_meta(jid), countries=countries, country_name=country_name, strip=_strip(),
                                       pw=playwright_ok(), version=__version__)
 
     @app.get("/jobs/<jid>/status")
@@ -329,11 +364,54 @@ button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible
 .tile{display:flex;flex-direction:column;gap:8px}.thumb{width:100%;aspect-ratio:816/1088;border-radius:8px;overflow:hidden;border:1px solid var(--line);background:#fff;position:relative}
 .thumb iframe{position:absolute;left:0;top:0;width:816px;height:1088px;border:0;transform-origin:0 0;pointer-events:none}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.muted{color:var(--sub);font-size:14px}
+.loading svg{display:block;width:100%;height:84px}
 .bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--acc);width:0;transition:width .4s}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}@media(max-width:800px){.two{grid-template-columns:1fr}}
 .warn{background:#FFF4E5;border:1px solid #F0C27B;border-radius:8px;padding:10px 12px;font-size:14px}
 ul.clean{list-style:none;padding:0;margin:0}ul.clean li{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.private{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;font-weight:600;color:#2F6B55}.private .lock{flex:none}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+"""
+
+HOME_CSS = """
+.home{max-width:1180px;padding-top:56px}
+.hero{display:grid;grid-template-columns:minmax(0,460px) minmax(0,1fr);gap:40px;align-items:center}
+@media(max-width:980px){.hero{grid-template-columns:1fr}.fan{display:none}}
+.pill{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;color:#2F6B55;background:#E2EBE4;padding:4px 12px;border-radius:20px}
+.pill i{width:7px;height:7px;border-radius:50%;background:#2F6B55}.pill .lock,.private .lock{width:13px;height:13px;flex:none}
+.promise{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:34px;padding:22px;border-radius:14px;background:#E2EBE4;color:#1F3D33}
+@media(max-width:800px){.promise{grid-template-columns:1fr}}
+.promise h2{grid-column:1/-1;margin:0 0 2px;font-size:20px;display:flex;align-items:center;gap:8px}.promise h2 .lock{width:18px;height:18px}
+.promise div b{display:block;font-size:15px;margin-bottom:3px}.promise div{font-size:14px;line-height:1.45;color:#35554A}
+.promise code{font-size:12.5px;background:rgba(255,255,255,.6);padding:1px 5px;border-radius:4px}
+.home h1{font-size:60px;letter-spacing:-.04em;margin:16px 0 10px;line-height:1}
+.lede{font-size:18px;color:var(--sub);margin:0 0 22px;line-height:1.45}
+.drop.strip{padding:0;overflow:hidden;gap:0;background:#FBF8F2;border:1.5px dashed #CFC6B4;margin:0 0 14px}
+.drop.strip svg{display:block;width:100%;height:84px}
+.drop.strip svg rect{transition:height .35s,y .35s}
+.drop-in{padding:16px 18px 22px;display:flex;flex-direction:column;gap:4px;align-items:center}
+.drop.over{border:2px solid var(--acc);background:#FCF1EA}.drop.over b{color:var(--acc)}
+.drop.has{border-style:solid;border-color:var(--ink)}.drop.busy{border-style:solid;border-color:var(--line);cursor:progress}
+.for{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:400;color:var(--sub);margin:0 0 16px}
+.for input[type=text]{width:auto;flex:0 1 220px;padding:8px 12px;font-size:15px;background:#FBF8F2}
+.go{gap:14px}.link{background:none;color:var(--acc);padding:0 4px;min-height:44px}.link:hover{text-decoration:underline}
+.how{margin-top:16px;font-size:14px;color:var(--sub)}.how summary{cursor:pointer;width:max-content}.how p{margin:8px 0}
+.fan .table{position:relative;height:440px;margin-left:10px}
+.fan img{position:absolute;width:215px;border-radius:4px;box-shadow:0 18px 40px rgba(31,42,38,.18),0 2px 6px rgba(31,42,38,.12);background:#fff;transition:transform .25s}
+.fan img:hover{z-index:5!important;transform:rotate(0) scale(1.06)!important}
+.tags{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;font-size:12.5px;color:var(--sub)}
+.tags span{border:1px solid var(--line);background:#FBF8F2;border-radius:12px;padding:3px 10px}
+.exports li{display:flex;justify-content:space-between;gap:12px}
+.note{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 16px}
+.foot{font-size:12.5px;color:#9a948a;text-align:center;margin-top:40px}
+"""
+
+# A year of daily steps as coloured bars; ``frac`` of them drawn, the rest a faint baseline (a loading bar).
+STRIP_JS = r"""
+function drawStrip(svg, D, frac){
+  if(!svg||!D.length)return; const W=600,H=84,n=D.length,cw=W/n,mx=Math.max(...D.map(d=>d[0])),upto=Math.round(n*Math.max(0,Math.min(1,frac)));
+  svg.innerHTML=D.map((d,i)=>{const h=i<upto?Math.min(d[0]/mx,1)*(H-12)+3:2;
+    return `<rect x="${(i*cw).toFixed(2)}" y="${(H-h).toFixed(1)}" width="${(cw*.78).toFixed(2)}" height="${h.toFixed(1)}" fill="${i<upto?d[1]:'#DCD5C6'}"/>`}).join('')}
 """
 
 OPTIONS_FORM = """
@@ -355,28 +433,54 @@ OPTIONS_FORM = """
 {% endfor %}</textarea>
 """
 
-INDEX = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Health posters</title>
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet"><style>""" + BASE_CSS + """</style></head><body><div class="w">
-<h1>Health posters</h1><p class="sub">Turn an Apple Health or Garmin export into print-ready infographic posters. Everything stays on this computer.</p>
-{% if update %}<p class="card" style="padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b>A new version ({{ update.version }}) is available.</b><span class="muted" style="flex:1">You have {{ version }}. Download it, then replace the old app.</span><a class="btn acc" href="{{ update.url }}" target="_blank" rel="noopener">Download</a></p>{% endif %}
+INDEX = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Health Posters</title>
+<link href="/static/fonts/dmsans.css" rel="stylesheet"><style>""" + BASE_CSS + HOME_CSS + """</style></head><body><div class="w home">
+{% if update %}<p class="card note"><b>A new version ({{ update.version }}) is available.</b><span class="muted" style="flex:1">You have {{ version }}. Download it, then replace the old app.</span><a class="btn acc" href="{{ update.url }}" target="_blank" rel="noopener">Download</a></p>{% endif %}
 {% if request.args.get('error') %}<p class="warn">{{ request.args.get('error') }}</p>{% endif %}
 {% if not pw[0] %}<p class="warn">Previews work, but PDF and PNG downloads need Playwright: <code>pip install playwright &amp;&amp; playwright install chromium</code></p>{% endif %}
-<form class="card two" method="post" action="/jobs" enctype="multipart/form-data" novalidate>
-<div><h2 style="margin-top:0">1 · Your export</h2>
-<div id="drop" class="drop" tabindex="0" role="button" aria-describedby="drophelp">
-<div class="drop-ico" aria-hidden="true">⤓</div>
-<b id="dropmsg">Drop your export here</b>
-<span id="drophelp" class="muted">export.zip from the Health app, Garmin's zip, or the unzipped folder · or <u>click to choose</u> (<a href="#" id="pickdir" style="color:inherit">a folder</a>)</span>
-<div class="bar" id="upbar" hidden><i></i></div>
+<div class="hero">
+<form method="post" action="/jobs" enctype="multipart/form-data" novalidate class="pitch">
+<span class="pill"><svg class="lock" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7.5" rx="1.6" fill="currentColor"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>Private: your data never leaves this computer</span>
+<h1>Health Posters</h1>
+<p class="lede">Drop in an Apple Health or Garmin export and get a stack of print-ready posters, and a dashboard to explore them. It all happens right here: nothing is uploaded, ever.</p>
+<div id="drop" class="drop strip" tabindex="0" role="button" aria-describedby="drophelp">
+<svg id="bars" viewBox="0 0 600 84" preserveAspectRatio="none" aria-hidden="true"></svg>
+<div class="drop-in"><b id="dropmsg">Drop your export here</b>
+<span id="drophelp" class="muted">export.zip from Apple Health or Garmin · or choose a <u>file</u> or <a href="#" id="pickdir" style="color:inherit">folder</a><br>It is read right here and never uploaded.</span></div>
 <input type="file" id="export" name="export" accept=".zip,.xml,.gpx,.json,.fit" multiple hidden>
 <input type="file" id="exportdir" webkitdirectory multiple hidden>
 </div>
-<p class="muted">How to export: on iPhone, Health → your picture → Export All Health Data. On Garmin, account.garmin.com → Data Management → Export Your Data.</p>
-<div class="row"><button type="submit" class="acc">Make my posters</button><button type="submit" name="sample" value="1" class="btn alt" formnovalidate>Try it with sample data</button></div></div>
-<div><h2 style="margin-top:0">2 · About you <small>(change later)</small></h2>{% set o = {} %}""" + OPTIONS_FORM + """</div></form>
+<label class="for">Posters for <input type="text" id="person" name="person" placeholder="your name" maxlength="40" autocomplete="given-name"></label>
+<div class="row go"><button type="submit" class="acc">Make my posters</button><button type="submit" name="sample" value="1" class="link" formnovalidate>or try it with sample data →</button></div>
+<details class="how"><summary>How to export</summary>
+<p><b>iPhone:</b> open Health, tap your picture (top right), then <b>Export All Health Data</b>. Send the export.zip to this computer.</p>
+<p><b>Garmin:</b> on account.garmin.com go to <b>Data Management → Export Your Data</b>. Garmin emails you a link to the zip.</p></details>
+</form>
+<div class="fan" aria-label="Some of the posters it makes, from sample data">
+<div class="table">
+<img src="/static/home/week.jpg" alt="The week, hour by hour" style="left:0;top:58px;transform:rotate(-8deg)">
+<img src="/static/home/workouts.jpg" alt="Every workout" style="left:138px;top:16px;transform:rotate(-2.5deg);z-index:2">
+<img src="/static/home/walking.jpg" alt="How I walk" style="left:282px;top:38px;transform:rotate(3deg);z-index:3">
+<img src="/static/home/wrapped.jpg" alt="Year wrapped" style="left:416px;top:88px;transform:rotate(8.5deg);z-index:1">
+</div>
+<div class="tags"><span>The week, hour by hour</span><span>Every workout</span><span>How I walk</span><span>Year wrapped</span><span>+ {{ n_posters - 4 }} more</span></div>
+</div></div>
+<section class="promise" aria-labelledby="promise-h"><h2 id="promise-h"><svg class="lock" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7.5" rx="1.6" fill="currentColor"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>Your health data stays on this computer</h2>
+<div><b>Never uploaded</b>The app reads your export and draws every poster here, on your own computer. There is no server, no account and no cloud copy, so nobody else ever sees it.</div>
+<div><b>Works with Wi‑Fi off</b>Fonts, country borders and place names are all built in. The only thing the app ever asks the internet is whether a newer version is out, and that question carries none of your data.</div>
+<div><b>Yours to delete</b>Exports and posters live in one folder on this computer (<code>~/.healthposters</code>). Delete any of them from the app whenever you like.</div>
+</section>
+{% if jobs %}<h2>Your exports</h2><ul class="clean exports">{% for jid,m in jobs %}<li><a href="/jobs/{{jid}}">{{ m.get('name','export') }}</a><span class="muted">{{ (m.get('summary') or {}).get('first_day','') }} – {{ (m.get('summary') or {}).get('last_day','') }}{% if m.get('status') != 'ready' %} · {{ m.get('status') }}{% endif %}</span></li>{% endfor %}</ul>{% endif %}
+<p class="foot">v{{version}}{% if not update %} · up to date{% endif %} · the pictures above are made from sample data</p>
+</div>
+<script>""" + STRIP_JS + """
+const STEPS = {{ strip|tojson }};
+drawStrip(document.getElementById('bars'), STEPS, 1);
+const fill = f => drawStrip(document.getElementById('bars'), STEPS, f);
+</script>
 <script>{
-const form=document.querySelector('form[action="/jobs"]'), zone=document.getElementById('drop'), msg=document.getElementById('dropmsg'),
-      input=document.getElementById('export'), dir=document.getElementById('exportdir'), bar=document.getElementById('upbar');
+const form=document.querySelector('form[action="/jobs"]'), zone=document.getElementById('drop'), msg=document.getElementById('dropmsg'), help=document.getElementById('drophelp'),
+      input=document.getElementById('export'), dir=document.getElementById('exportdir');
 let picked=[];   // [{file, path}]
 const size=n=>n>1e9?(n/1e9).toFixed(1)+' GB':n>1e6?(n/1e6).toFixed(0)+' MB':Math.max(1,Math.round(n/1e3))+' KB';
 const show=()=>{if(!picked.length){msg.textContent='Drop your export here';zone.classList.remove('has');return}
@@ -413,14 +517,13 @@ form.addEventListener('submit',e=>{
   for(const [k,v] of new FormData(form))if(!(v instanceof File))fd.append(k,v);
   for(const p of picked)fd.append('export',p.file,p.path);
   const x=new XMLHttpRequest();x.open('POST','/jobs');
-  bar.hidden=false;form.querySelectorAll('button').forEach(b=>b.disabled=true);
-  x.upload.onprogress=ev=>{if(ev.lengthComputable){bar.firstElementChild.style.width=(ev.loaded/ev.total*100)+'%';msg.textContent='Uploading to this computer’s app… '+Math.round(ev.loaded/ev.total*100)+'%'}};
+  zone.classList.add('busy');form.querySelectorAll('button').forEach(b=>b.disabled=true);fill(0);
+  x.upload.onprogress=ev=>{if(ev.lengthComputable){fill(ev.loaded/ev.total);msg.textContent='Handing your export to the app… '+Math.round(ev.loaded/ev.total*100)+'%';help.textContent='It stays on this computer.'}};
   x.onload=()=>{location.href=x.responseURL||'/'};
   x.onerror=()=>{msg.textContent='Upload failed. Is the app still running?';form.querySelectorAll('button').forEach(b=>b.disabled=false)};
   x.send(fd)});
 }</script>
-{% if jobs %}<h2>Earlier exports</h2><ul class="clean">{% for jid,m in jobs %}<li><a href="/jobs/{{jid}}">{{ m.get('name','export') }}</a> · {{ m.get('status') }} · {{ (m.get('summary') or {}).get('first_day','') }} – {{ (m.get('summary') or {}).get('last_day','') }}</li>{% endfor %}</ul>{% endif %}
-<p class="muted">v{{version}}</p></div></body></html>"""
+</body></html>"""
 
 LIGHTBOX = r"""
 <div id="lb" class="lb" role="dialog" aria-modal="true" aria-label="Poster viewer" hidden>
@@ -545,16 +648,22 @@ const h=decodeURIComponent((location.hash.match(/poster=([^&]+)/)||[])[1]||'');i
 
 
 JOB = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your posters</title>
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet"><style>""" + BASE_CSS + """</style></head><body><div class="w">
+<link href="/static/fonts/dmsans.css" rel="stylesheet"><style>""" + BASE_CSS + """</style></head><body><div class="w">
 <p><a href="/">← All exports</a></p><h1>{{ m.get('name','Your export') }}</h1>
+<p class="private" style="margin:-8px 0 14px"><svg class="lock" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7.5" rx="1.6" fill="currentColor"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>Only on this computer: this export and its posters are never uploaded.</p>
 {% if m.status in ('loading','building') %}
-<div class="card"><p id="msg">{{ m.message }}</p><div class="bar"><i id="bar"></i></div><p class="muted">Big Apple exports take a minute or two.</p></div>
-<script>{const t=setInterval(async()=>{try{const r=await fetch('/jobs/{{jid}}/status');const s=await r.json();document.getElementById('msg').textContent=s.message||'';document.getElementById('bar').style.width=((s.progress||0)*100)+'%';if(s.status!=='loading'&&s.status!=='building'){clearInterval(t);location.reload()}}catch(e){}},1200)}</script>
+<div class="card loading"><svg id="bars" viewBox="0 0 600 84" preserveAspectRatio="none" aria-hidden="true"></svg>
+<p style="margin:14px 0 2px"><b id="msg">{{ m.message }}</b> <span class="muted" id="pct"></span></p><p class="muted" style="margin:0">Big Apple exports take a minute or two. It all runs on this computer: nothing is uploaded.</p></div>
+<script>""" + STRIP_JS + """{const D={{ strip|tojson }},svg=document.getElementById('bars');drawStrip(svg,D,{{ m.progress or 0 }});
+const t=setInterval(async()=>{try{const r=await fetch('/jobs/{{jid}}/status');const s=await r.json();document.getElementById('msg').textContent=s.message||'';
+drawStrip(svg,D,s.progress||0);document.getElementById('pct').textContent=s.progress?Math.round(s.progress*100)+'%':'';
+if(s.status!=='loading'&&s.status!=='building'){clearInterval(t);location.reload()}}catch(e){}},1200)}</script>
 {% elif m.status == 'error' %}
 <div class="warn"><b>Something went wrong.</b> {{ m.message }}</div><details><summary>Details</summary><pre style="white-space:pre-wrap;font-size:12px">{{ m.trace }}</pre></details>
 {% else %}
 {% set s = m.summary %}
 <p class="sub">{{ s.days }} days · {{ s.first_day }} – {{ s.last_day }} · {{ s.nights }} nights of sleep · {{ s.countries }} countries · {{ s.tracks }} GPS activities · from {{ s.source|title }}</p>
+{% if m.get('guessed') %}<p class="muted" style="margin-top:-10px">{% if 'home' in m.guessed %}Home: <b>{{ country_name(m.options.home) }}</b>, the country with the most days in your data. {% endif %}{% if 'units' in m.guessed %}Units: <b>{{ 'miles and feet' if m.options.units == 'imperial' else 'kilometres and metres' }}</b>. {% endif %}<a href="#options">Change</a></p>{% endif %}
 {% if not pw[0] %}<p class="warn">PDF and PNG downloads need Playwright: <code>pip install playwright &amp;&amp; playwright install chromium</code></p>{% endif %}
 <div class="card" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:18px;background:var(--ink);color:#fff;border:0">
 <div style="flex:1;min-width:260px"><b style="font-size:20px">Explore your data</b><br><span style="opacity:.8">Every poster as a live dashboard: filter by dates, places and weekdays, tune each view, hover for details and click any day to see everything recorded on it.</span></div>
@@ -582,7 +691,7 @@ JOB = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="
 <label for="timeline">Timeline.json, or the Takeout zip</label><input type="file" id="timeline" name="timeline" accept=".json,.zip">
 <p><button type="submit">Add locations</button></p></form>
 {% if s.notes %}<h2>Notes about your data</h2><ul class="clean">{% for n in s.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
-<h2>Change options</h2><form class="card" method="post" action="/jobs/{{jid}}/options">{% set o = m.options %}""" + OPTIONS_FORM + """<p><button type="submit">Redraw posters</button></p></form>
+<h2 id="options">Change options</h2><form class="card" method="post" action="/jobs/{{jid}}/options">{% set o = m.options %}""" + OPTIONS_FORM + """<p><button type="submit">Redraw posters</button></p></form>
 {% endif %}
 <form method="post" action="/jobs/{{jid}}/delete" style="margin-top:28px"><button class="btn alt" type="submit">Delete this export and its posters</button></form>
 <script>{const fit=()=>document.querySelectorAll('.thumb').forEach(t=>{const f=t.querySelector('iframe');if(f)f.style.transform='scale('+(t.clientWidth/816)+')'});addEventListener('resize',fit);fit()}</script>

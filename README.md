@@ -91,9 +91,11 @@ healthposters serve              # opens http://127.0.0.1:8765
    - **Apple:** iPhone → Health → your picture → *Export All Health Data*. AirDrop or save the `export.zip`.
    - **Garmin:** account.garmin.com → *Data Management* → *Export Your Data*. Garmin emails a zip link.
 2. Drop the export onto the page: the zip, the unzipped folder, or several files at once (or click to choose).
-3. Your name for the posters and your **home country** (fills days with no recorded location). Optional: units, **trips** to add by hand
-   (`2018-12-27, 2019-01-14, IN`), **chapters** to compare (`Old job, 2021-01-01, 2024-02-29`), and **moments** to label on timelines (`2024-01-15, Left my job`).
-4. Preview, change options and redraw (no re-reading), then download single posters or everything as a zip.
+3. Optionally, your name for the posters, then **Make my posters** (or **try it with sample data**). A bar fills as the export is read.
+4. Your **home country** (fills days with no recorded location) is guessed as the country with the most days in your data, and units
+   follow it (miles in the US and UK, kilometres elsewhere); the results page says what it guessed. Change them there, and add
+   **trips** by hand (`2018-12-27, 2019-01-14, IN`), **chapters** to compare (`Old job, 2021-01-01, 2024-02-29`), and **moments** to label on timelines (`2024-01-15, Left my job`).
+5. Preview, change options and redraw (no re-reading), then download single posters or everything as a zip.
 
 Exports and posters are kept in `~/.healthposters/jobs` (change with `HEALTHPOSTERS_HOME`) until you delete them on the page.
 
@@ -196,6 +198,7 @@ window with Quit. `healthposters app` runs it from source (`pip install -e ".[ap
 the Chrome or Edge already on the computer. It makes one network request of its own, to GitHub's releases API to
 look for updates (set `HEALTHPOSTERS_NO_UPDATE_CHECK=1` to turn that off); health data never leaves the computer.
 To build locally: `pip install pyinstaller pillow && python packaging/make_icon.py && pyinstaller packaging/healthposters.spec`.
+The poster pictures and the coloured strip on the home page are drawn from the sample data by `python packaging/make_home_art.py`; run it again after changing those posters.
 
 ### Command line
 
@@ -364,8 +367,11 @@ render a PDF and PNG, and drive the web app and the dashboard API from upload to
 
 ## Privacy
 
-All processing happens locally. The app makes no network requests apart from loading
-the DM Sans web font for previews. Your export and posters stay in `~/.healthposters`
+Your health data never leaves your computer. The app reads the export, draws the posters and serves the
+dashboard from your own machine; there is no server, account or cloud copy. Fonts, country borders and place
+names are bundled, so it works with no internet connection, and poster files embed their font. The only
+request the app ever makes is a check for a newer version on GitHub, which carries none of your data
+(set `HEALTHPOSTERS_NO_UPDATE_CHECK=1` to turn it off). Your exports and posters stay in `~/.healthposters`
 until you delete them.
 
 ## License

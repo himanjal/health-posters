@@ -17,10 +17,12 @@ PREFERRED_PORT = 8765
 
 
 def _ours(port: int) -> bool:
-    """Is Health Posters already running on this port (opened twice)?"""
+    """Is this same version of Health Posters already running on this port (opened twice)?
+    An older copy left running there (a previous version, or one started from a terminal) is not
+    reused: its pages would be the old ones. This copy then runs on another port."""
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=1.5) as r:
-            return b"Health posters" in r.read(4000)
+            return r.headers.get("X-Health-Posters") == __version__
     except Exception:
         return False
 

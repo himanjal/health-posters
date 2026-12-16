@@ -16,6 +16,9 @@ A page for every hiking workout with a GPS route (**Your hikes →** on the resu
 - **One window.** The app now opens in a window of its own, instead of a small window plus a tab in your web browser. Closing it quits.
 - **A download page** that picks the right app for your computer: https://himanjal.github.io/health-posters/
 - **How I walk**, a new poster: your walking speed over the years, how long your stride is, how steady and even your steps are, how fast you climb stairs, and your heart rate on walks at your usual pace, each with how it has changed since your first year. It uses the walking measures your iPhone records on its own while it's in your pocket.
+- **A new home page:** drop your export and watch a bar fill as it is read. It asks only for your name, and that is optional: your home country and units are worked out from your data, and you can change them on the results page.
+- **Nothing leaves your computer, now not even a font request.** The app no longer loads its typeface from Google: it is built in, and every poster file carries it too, so the app works with no internet. Every page now says plainly that your data stays on this computer.
+- **Fixed: an old copy could hide the new one.** If an earlier version was still running in the background, opening the new app showed the old pages. The app now only reuses a copy of the same version; otherwise it starts fresh.
 - **Year wrapped** now shows how each number compares with the year before. For the year you're in, it compares the same dates of last year, so an unfinished year doesn't look like a drop.
 
 If you loaded your export with an older version, delete it on the results page and load it again to see your hikes and the new walking poster.

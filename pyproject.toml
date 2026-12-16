@@ -26,4 +26,4 @@ healthposters = "healthposters.cli:main"
 include = ["healthposters*"]
 
 [tool.setuptools.package-data]
-healthposters = ["data/*.tab", "data/*.json.gz", "data/*.tsv.gz", "data/*.md", "web/static/*"]
+healthposters = ["data/*.tab", "data/*.json.gz", "data/*.tsv.gz", "data/*.md", "web/static/*", "web/static/home/*", "web/static/fonts/*"]
