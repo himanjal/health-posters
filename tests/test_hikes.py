@@ -1,4 +1,5 @@
 """Tests for the Hikes page: joining recordings into hikes, repeats, numbers and the web routes."""
+import math
 import time
 from datetime import datetime, timezone
 
@@ -282,3 +283,27 @@ def test_hikes_pages(client):
     client.post(f"/jobs/{jid}/api/hikes/{trek['id']}/name", json={"name": ""})
     names = {h["id"]: h["name"] for h in client.get(f"/jobs/{jid}/api/hikes").get_json()["hikes"]}
     assert names[trek["id"]] == "5-day trek in Nepal"
+
+
+def _out_back(lo_step, la_step, km, t0):
+    """Out along a straight trail and back to the trailhead."""
+    n = max(20, int(km / 2 / (math.hypot(lo_step * 111.32 * .69, la_step * 110.57)) ))
+    out = _walk(46.0, 7.0, t0, n=n, dla=la_step, dlo=lo_step)
+    back = _walk(float(out.lat[-1]), float(out.lon[-1]), float(out.t[-1]) + 20, n=n, dla=-la_step, dlo=-lo_step, climb=-300)
+    return _join(out, back)
+
+
+def test_same_hike_further_one_time_but_not_other_trails():
+    day = 86400
+    short = _out_back(0.0003, 0.0, 8, T0)                    # east, turned back early
+    long_ = _out_back(0.0003, 0.0, 12, T0 + 30 * day)        # east, went further
+    other = _out_back(0.0, 0.0003, 9, T0 + 60 * day)         # north from the same trailhead
+    hs = _hikes([short, long_, other])
+    by = {h["id"]: h for h in hs}
+    s, l, o = (by[H.rec_id(t)] for t in (short, long_, other))
+    assert s["route"] == l["route"] and s["repeats"] == 2
+    assert o["route"] != s["route"] and o["repeats"] == 1
+    # a short stroll along a shared approach joins one of them, and never chains two trails
+    stroll = _out_back(0.0003, 0.0, 7, T0 + 90 * day)
+    hs = _hikes([short, long_, other, stroll])
+    assert len({h["route"] for h in hs}) == 2

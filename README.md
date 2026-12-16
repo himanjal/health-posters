@@ -247,8 +247,11 @@ write(pages, "posters", formats=("pdf", "png"), dpi=300)
   (median 2% over; most hikes within ±20%). Exports loaded before this version need loading again to get the barometer figures. *Moving* time leaves out
   stops (gaps over 5 minutes, or slower than 0.4 km/h). *Climbing rate* is height gained per hour on slopes steeper than 4%.
   *Going up* and *coming down* count moving time on slopes steeper than +3% and −3%. Heart rate at each point is the
-  nearest watch reading within two minutes. Single-day hikes that start and finish within 300 m of each other, and are
-  within 15% of the same length, count as the same route.
+  nearest watch reading within two minutes.
+- **The same hike, walked again (×N).** Day hikes that start within 300 m of each other count as the same hike when the
+  shorter keeps to the longer one's trail: at least 85% of it within 75 m of the longer one's path, and at least half as
+  long. Going further one time still counts; a different trail from the same trailhead doesn't, even if it ends in the
+  same place. Each group is built around its longest walk, so a short stroll up a shared approach can't join two trails.
 - **Fitness score.** Each measure (VO2 max 25%, resting heart rate 20%, HRV 15%, steps 15%, exercise minutes 10%,
   sleep 10%, walking speed 5%) is smoothed over a trailing window (28 days by default), then scored 0–100 as its
   percentile within *your own* history, flipped where lower is better (resting heart rate). The score is the weighted

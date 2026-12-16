@@ -12,8 +12,8 @@
 - **Elevation.** Altitude sometimes jumps when a recording is paused and resumed, or reads 0 for a
   while. Jumps a walker couldn't make are found; a stretch that leaves and comes back to the same
   height is dropped and filled in, and a step that stays is lined up with the longer side.
-- **Repeats.** Single-day hikes that start and finish within ``SAME_DIST`` of each other and are
-  within ``SAME_LEN`` of the same length are the same route.
+- **Repeats.** Day hikes from the same trailhead (``SAME_DIST``) where the shorter keeps to the
+  longer one's trail are the same hike walked again, even when one went further (see ``_repeats``).
 - **Numbers.** Elevation is smoothed before climbing is added up. "Moving" leaves out stops.
   Climbing rate is feet gained per hour on slopes steeper than 4%; going up and coming down
   count moving time on slopes steeper than +3% and -3%.
@@ -35,7 +35,7 @@ GAP_KM = 0.25                                       # two points this far apart:
 NIGHT_SHORT, NIGHT_LONG = 2 * 3600, 6 * 3600
 DEADBAND = 1.0                              # metres: smaller wobbles of the smoothed elevation aren't climbing
 JUMP = 25.0                                 # metres of height between two points, beyond the distance walked
-SAME_DIST, SAME_LEN = 0.3, 0.15
+SAME_DIST, SAME_PATH, SAME_SHARE, SAME_MIN = 0.3, 0.075, 0.85, 0.5   # km, km, share of the path, share of the length
 FT = 3.28084
 
 
@@ -336,31 +336,43 @@ def _measure(lat, lon, ele, tt, hr, day, rec, link=None, device=None):
             "bands": bands}
 
 
-def _repeats(hikes):
-    """Give single-day hikes of the same route the same ``route`` (the id of its first walk)."""
-    parent = {h["id"]: h["id"] for h in hikes}
+def _on_path(a, b, tol=SAME_PATH) -> float:
+    """The share of hike ``a``'s path that runs within ``tol`` km of hike ``b``'s path."""
+    ref = math.cos(math.radians(float(a["lat"][0])))
+    ka = np.linspace(0, a["n"] - 1, min(a["n"], 300)).astype(int)
+    kb = np.linspace(0, b["n"] - 1, min(b["n"], 4000)).astype(int)
+    A = np.c_[a["lon"][ka] * 111.32 * ref, a["lat"][ka] * 110.57]
+    B = np.c_[b["lon"][kb] * 111.32 * ref, b["lat"][kb] * 110.57]
+    near = np.full(len(A), np.inf)
+    for i in range(0, len(B), 1000):         # in blocks, to keep the distance table small
+        near = np.minimum(near, np.sqrt(((A[:, None, :] - B[None, i:i + 1000, :]) ** 2).sum(-1)).min(1))
+    return float((near <= tol).mean())
 
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-    singles = [h for h in hikes if h["days"] == 1]
-    for i, a in enumerate(singles):
-        for b in singles[i + 1:]:
-            if abs(a["dist"] - b["dist"]) > SAME_LEN * max(a["dist"], b["dist"]):
-                continue
-            if (_hav(a["lat"][0], a["lon"][0], b["lat"][0], b["lon"][0]) <= SAME_DIST
-                    and _hav(a["lat"][-1], a["lon"][-1], b["lat"][-1], b["lon"][-1]) <= SAME_DIST):
-                parent[find(a["id"])] = find(b["id"])
-    roots = {}
-    for h in sorted(hikes, key=lambda h: h["start_local"]):
-        r = find(h["id"])
-        roots.setdefault(r, h["id"])
-        h["route"] = roots[r]
-    counts = pd.Series([h["route"] for h in hikes]).value_counts()
+
+def _repeats(hikes):
+    """Give day hikes that are the same hike the same ``route`` (the id of its first walk): they start
+    within ``SAME_DIST`` of each other, and the shorter one keeps to the longer one's trail (at least
+    ``SAME_SHARE`` of it within ``SAME_PATH``), so going further one time still counts, and a different
+    trail from the same trailhead doesn't. Each group is built around its longest walk, so a short
+    stroll up a shared approach can't chain two different trails together."""
+    singles = sorted((h for h in hikes if h["days"] == 1), key=lambda h: -h["dist"])
+    groups = []                              # [longest walk, members]
+    for h in singles:
+        for g in groups:
+            ref = g[0]
+            if (_hav(ref["lat"][0], ref["lon"][0], h["lat"][0], h["lon"][0]) <= SAME_DIST
+                    and h["dist"] >= SAME_MIN * ref["dist"] and _on_path(h, ref) >= SAME_SHARE):
+                g[1].append(h)
+                break
+        else:
+            groups.append([h, [h]])
     for h in hikes:
-        h["repeats"] = int(counts[h["route"]])
+        if h["days"] > 1:
+            groups.append([h, [h]])
+    for _, members in groups:
+        first = min(members, key=lambda h: h["start_local"])["id"]
+        for h in members:
+            h["route"], h["repeats"] = first, len(members)
 
 
 # ---------- what the page gets
