@@ -268,8 +268,11 @@ def test_hikes_pages(client):
     page = client.get(f"/jobs/{jid}/hikes")
     assert page.status_code == 200 and b"hikes.js" in page.data
     assert client.get("/assets/hikes.js").status_code == 200 and client.get("/assets/hikes.css").status_code == 200
+    assert client.get(f"/jobs/{jid}/api/hikes/progress").get_json()["stage"] == "open"     # nothing read yet
     j = client.get(f"/jobs/{jid}/api/hikes").get_json()
     assert j["units"] == "imperial" and len(j["hikes"]) > 20
+    p = client.get(f"/jobs/{jid}/api/hikes/progress").get_json()      # the page's loader hears how far it got
+    assert p["stage"] == "done" and p["done"] == p["total"] == len(j["hikes"])
     trek = next(h for h in j["hikes"] if h["days"] == 5)
     assert trek["name"].endswith(", Nepal") and trek["date"] == "2024-01-08"
     assert trek["place"]["country"] == "Nepal"
