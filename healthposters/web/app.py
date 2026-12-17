@@ -350,6 +350,7 @@ def create_app() -> Flask:
 
 
 BASE_CSS = """
+[hidden]{display:none!important}   /* a class that sets display (.note, .card) must not undo the hidden attribute */
 .drop{border:2px dashed var(--line);border-radius:14px;padding:28px 18px;text-align:center;cursor:pointer;display:flex;flex-direction:column;gap:6px;align-items:center;margin:8px 0 12px;transition:border-color .15s,background .15s}
 .drop:hover,.drop:focus-visible,.drop.over{border-color:var(--acc);background:rgba(210,87,43,.06);outline:none}
 .drop.has{border-style:solid;border-color:var(--ink)}.drop.need{border-color:#c0392b}
