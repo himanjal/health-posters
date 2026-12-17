@@ -14,6 +14,10 @@ elif os.path.exists(os.path.join(HERE, "icon.ico")):
     icon = os.path.join(HERE, "icon.ico")
 
 datas = collect_data_files("healthposters") + collect_data_files("tzdata")
+try:                                    # certificates for the update check: the bundled OpenSSL can't find the system's on a Mac
+    datas += collect_data_files("certifi")
+except Exception:
+    pass
 hidden = collect_submodules("healthposters") + collect_submodules("tzdata")
 try:                                    # PDF/PNG: Playwright drives the Chrome or Edge already on the computer
     datas += collect_data_files("playwright", include_py_files=False)

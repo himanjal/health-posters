@@ -39,7 +39,7 @@ def main(exe):
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     home = tempfile.mkdtemp(prefix="hp-smoke-")
-    env = dict(os.environ, HEALTHPOSTERS_HOME=home, HEALTHPOSTERS_PORT=str(port), HEALTHPOSTERS_NO_UPDATE_CHECK="1",
+    env = dict(os.environ, HEALTHPOSTERS_HOME=home, HEALTHPOSTERS_PORT=str(port), HEALTHPOSTERS_PRETEND_VERSION="0.0.1",   # so the update check must find a newer release
                BROWSER="true", PLAYWRIGHT_BROWSERS_PATH=os.path.join(home, "no-browsers"),   # PDFs must use the system Chrome
                HEALTHPOSTERS_WINDOW_LOG=os.path.join(home, "window.log"))
     proc = subprocess.Popen([exe], env=env)
@@ -56,6 +56,17 @@ def main(exe):
         else:
             check(False, "home page within 2 minutes")
         check(b'id="drop"' in body, "home page with the drop zone")
+        for _ in range(30):                 # the update check really reaches GitHub over HTTPS from the built app
+            u = json.loads(get(base + "/api/update")[2])
+            if u["state"] != "checking":
+                break
+            time.sleep(1)
+        err = u.get("error") or ""
+        if re.search(r"HTTP Error (403|429)", err):      # GitHub's limit for anonymous asks, shared by CI machines
+            print(f"note the update check was turned away by GitHub's rate limit ({err}); the connection itself worked")
+        else:
+            check(u["state"] == "done" and not err and u.get("newer"),
+                  f"update check found the latest release ({u.get('latest')}){' - ' + err if err else ''}")
         job = post_form(base + "/jobs", {"sample": "1", "person": "Smoke", "home": "US", "units": "metric"})
         check("/jobs/" in job, f"sample job created ({job})")
         for _ in range(240):

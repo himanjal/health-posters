@@ -214,7 +214,12 @@ def create_app() -> Flask:
         updates.check()
         from ..posters import REGISTRY
         return render_template_string(INDEX, jobs=jobs, countries=countries, country_name=country_name, strip=_strip(), n_posters=len(REGISTRY),
-                                      pw=playwright_ok(), version=__version__, update=updates.result())
+                                      pw=playwright_ok(), version=updates._current(), update=updates.result())
+
+    @app.get("/api/update")
+    def update_status():
+        from .. import updates
+        return jsonify(updates.status())
 
     @app.post("/jobs")
     def new_job():
@@ -435,7 +440,7 @@ OPTIONS_FORM = """
 
 INDEX = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Health Posters</title>
 <link href="/static/fonts/dmsans.css" rel="stylesheet"><style>""" + BASE_CSS + HOME_CSS + """</style></head><body><div class="w home">
-{% if update %}<p class="card note"><b>A new version ({{ update.version }}) is available.</b><span class="muted" style="flex:1">You have {{ version }}. Download it, then replace the old app.</span><a class="btn acc" href="{{ update.url }}" target="_blank" rel="noopener">Download</a></p>{% endif %}
+<p class="card note" id="update"{% if not update %} hidden{% endif %}><b>A new version (<span id="update-v">{{ update.version if update else '' }}</span>) is available.</b><span class="muted" style="flex:1">You have {{ version }}. Download it, then replace the old app.</span><a class="btn acc" id="update-get" href="{{ update.url if update else '#' }}" target="_blank" rel="noopener">Download</a></p>
 {% if request.args.get('error') %}<p class="warn">{{ request.args.get('error') }}</p>{% endif %}
 {% if not pw[0] %}<p class="warn">Previews work, but PDF and PNG downloads need Playwright: <code>pip install playwright &amp;&amp; playwright install chromium</code></p>{% endif %}
 <div class="hero">
@@ -471,12 +476,23 @@ INDEX = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name
 <div><b>Yours to delete</b>Exports and posters live in one folder on this computer (<code>~/.healthposters</code>). Delete any of them from the app whenever you like.</div>
 </section>
 {% if jobs %}<h2>Your exports</h2><ul class="clean exports">{% for jid,m in jobs %}<li><a href="/jobs/{{jid}}">{{ m.get('name','export') }}</a><span class="muted">{{ (m.get('summary') or {}).get('first_day','') }} – {{ (m.get('summary') or {}).get('last_day','') }}{% if m.get('status') != 'ready' %} · {{ m.get('status') }}{% endif %}</span></li>{% endfor %}</ul>{% endif %}
-<p class="foot">v{{version}}{% if not update %} · up to date{% endif %} · the pictures above are made from sample data</p>
+<p class="foot">v{{version}}<span id="uptodate"></span> · the pictures above are made from sample data</p>
 </div>
 <script>""" + STRIP_JS + """
 const STEPS = {{ strip|tojson }};
 drawStrip(document.getElementById('bars'), STEPS, 1);
 const fill = f => drawStrip(document.getElementById('bars'), STEPS, f);
+(function askForUpdate(n) {      // the app asks GitHub in the background: keep asking until the answer is in
+  fetch('/api/update').then(r => r.json()).then(u => {
+    if (u.state === 'checking') { if (n < 30) setTimeout(() => askForUpdate(n + 1), 1000); return; }
+    if (u.state !== 'done') return;
+    if (u.newer) {
+      document.getElementById('update-v').textContent = u.newer.version;
+      document.getElementById('update-get').href = u.newer.url;
+      document.getElementById('update').hidden = false;
+    } else if (!u.error) document.getElementById('uptodate').textContent = ' · up to date';
+  }).catch(() => {});
+})(0);
 </script>
 <script>{
 const form=document.querySelector('form[action="/jobs"]'), zone=document.getElementById('drop'), msg=document.getElementById('dropmsg'), help=document.getElementById('drophelp'),
