@@ -19,3 +19,10 @@
 
 Never commit, publish or send anyone's health export, or anything derived from it (hike coordinates, screenshots of
 real data), to an outside service. Test with the sample data or locally only.
+
+## Commits
+
+Every commit is authored and committed as **Himanjal Sharma <himanjalsharma1@gmail.com>**, the address GitHub links
+to the `himanjal` profile, so commits look exactly like the owner's own: no `Co-Authored-By`, `Claude-Session` or
+other attribution lines in commit messages, and no bot or no-reply author addresses. Before committing, check
+`git config user.name` and `git config user.email` and set them if they differ.
