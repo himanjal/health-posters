@@ -95,3 +95,33 @@ def test_home_page_asks_for_updates(packaged, tmp_path):
     _wait_done()
     u = c.get("/api/update").get_json()
     assert u["state"] == "done" and u["newer"]["version"] == "9.9.9"
+
+
+@pytest.mark.parametrize("tag, shown", [("v0.0.1", False), ("v9.9.9", True)])
+def test_banner_only_shows_for_a_newer_version(packaged, tmp_path, tag, shown):
+    """The banner is hidden with the hidden attribute: a class that sets display must not show it anyway."""
+    from healthposters.render import playwright_ok
+    if not playwright_ok()[0]:
+        pytest.skip("Playwright not installed")
+    from werkzeug.serving import make_server
+    from playwright.sync_api import sync_playwright
+
+    packaged.setenv("HEALTHPOSTERS_HOME", str(tmp_path))
+    packaged.setattr(updates.urllib.request, "urlopen",
+                     lambda req, timeout=None, context=None: io.BytesIO(json.dumps({"tag_name": tag}).encode()))
+    import healthposters.web.app as webapp
+    srv = make_server("127.0.0.1", 0, webapp.create_app())
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        with sync_playwright() as p:
+            b = p.chromium.launch()
+            page = b.new_page()
+            page.goto(f"http://127.0.0.1:{srv.server_port}/")
+            page.wait_for_function("document.getElementById('uptodate').textContent || !document.getElementById('update').hidden",
+                                   timeout=10000)
+            assert page.is_visible("#update") is shown
+            if shown:
+                assert page.text_content("#update-v") == "9.9.9"
+            b.close()
+    finally:
+        srv.shutdown()

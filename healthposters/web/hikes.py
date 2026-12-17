@@ -3,17 +3,29 @@
 Routes (registered by ``register``):
 - ``/jobs/<jid>/hikes``                       the page
 - ``/jobs/<jid>/api/hikes``                   every hike's summary, plus units
+- ``/jobs/<jid>/api/hikes/progress``          how far the first, slow reading of the hikes has got
 - ``/jobs/<jid>/api/hikes/<hid>``             one hike with its points
 - ``POST /jobs/<jid>/api/hikes/<hid>/name``   rename a hike (and every walk of the same route)
 - ``POST /jobs/<jid>/api/hikes/link``         join a recording to the one before, or split a hike at it
 """
 from __future__ import annotations
 
+import threading
+
 from flask import abort, jsonify, render_template_string, request
 
 from .. import __version__
 from .. import hikes as HK
 from .explore import load_job_data
+
+
+_PROGRESS: dict = {}          # jid -> {"stage", "done", "total"} while the hikes are first read
+_PLOCK = threading.Lock()
+
+
+def _tell(jid, stage, done=0, total=0):
+    with _PLOCK:
+        _PROGRESS[jid] = {"stage": stage, "done": done, "total": total}
 
 
 def register(app, job_dir, meta, save_meta):
@@ -23,16 +35,25 @@ def register(app, job_dir, meta, save_meta):
             abort(409, "This export is still loading.")
         return m, load_job_data(jid, job_dir, meta)
 
+    def hikes_for(jid, m, data, links=None):
+        return HK.build(data, m.get("hike_links") if links is None else links, progress=lambda *a: _tell(jid, *a))
+
     @app.get("/jobs/<jid>/hikes")
     def hikes_page(jid):
         m = meta(jid)
         return render_template_string(PAGE, jid=jid, m=m, version=__version__)
 
+    @app.get("/jobs/<jid>/api/hikes/progress")
+    def api_progress(jid):
+        with _PLOCK:
+            return jsonify(_PROGRESS.get(jid) or {"stage": "open", "done": 0, "total": 0})
+
     @app.get("/jobs/<jid>/api/hikes")
     def api_hikes(jid):
+        _tell(jid, "open")
         m, data = data_for(jid)
         names = m.get("hike_names") or {}
-        hs = HK.build(data, m.get("hike_links"))
+        hs = hikes_for(jid, m, data)
         reason = None
         if not hs:
             hiking = [t for t in data.tracks if t.kind == "hiking"]
@@ -45,7 +66,7 @@ def register(app, job_dir, meta, save_meta):
     @app.get("/jobs/<jid>/api/hikes/<hid>")
     def api_hike(jid, hid):
         m, data = data_for(jid)
-        h = next((h for h in HK.build(data, m.get("hike_links")) if h["id"] == hid), None)
+        h = next((h for h in hikes_for(jid, m, data) if h["id"] == hid), None)
         if h is None:
             abort(404)
         return jsonify(HK.detail(h, m.get("hike_names") or {}))
@@ -53,7 +74,7 @@ def register(app, job_dir, meta, save_meta):
     @app.post("/jobs/<jid>/api/hikes/<hid>/name")
     def api_rename(jid, hid):
         m, data = data_for(jid)
-        h = next((h for h in HK.build(data, m.get("hike_links")) if h["id"] == hid), None)
+        h = next((h for h in hikes_for(jid, m, data) if h["id"] == hid), None)
         if h is None:
             abort(404)
         name = ((request.get_json(silent=True) or {}).get("name") or "").strip()[:80]
@@ -79,7 +100,7 @@ def register(app, job_dir, meta, save_meta):
         else:
             links[rec] = action
         save_meta(jid, hike_links=links)
-        hs = HK.build(data, links)
+        hs = hikes_for(jid, m, data, links)
         h = next((h for h in hs if any(r["id"] == rec for r in h["recs"])), None)
         return jsonify({"id": h["id"] if h else None})
 

@@ -228,15 +228,18 @@ def _deadband(e, width=DEADBAND):
     return out
 
 
-def build(data, forced: dict | None = None) -> list[dict]:
+def build(data, forced: dict | None = None, progress=None) -> list[dict]:
     """Every hike, newest first, each with its points and numbers. ``forced``: joins and splits the
-    person chose (see ``_groups``). Cached on the data."""
+    person chose (see ``_groups``). Cached on the data. ``progress(stage, done, total)`` hears how far it got."""
+    say = progress or (lambda *a: None)
     key = tuple(sorted((forced or {}).items()))
     cached = data.__dict__.get("_hikes")
     if cached is not None and cached[0] == key:
         return cached[1]
     hikes = []
-    for grp, links in _groups(data.tracks, lambda t: _local_offset(data, t), forced):
+    groups = _groups(data.tracks, lambda t: _local_offset(data, t), forced)
+    for k, (grp, links) in enumerate(groups):
+        say("measure", k, len(groups))
         lat = np.concatenate([t.lat for t in grp]); lon = np.concatenate([t.lon for t in grp])
         ele = np.concatenate([t.ele if t.ele is not None else np.full(len(t.lat), np.nan) for t in grp])
         tt = np.concatenate([t.t for t in grp])
@@ -256,7 +259,8 @@ def build(data, forced: dict | None = None) -> list[dict]:
         h["date"] = pd.Timestamp(h["start_local"], unit="s").strftime("%Y-%m-%d")
         hikes.append(h)
     _repeats(hikes)
-    for h in hikes:
+    for k, h in enumerate(hikes):
+        say("place", k, len(hikes))
         place = country_name(h["country"]) if h["country"] else ""
         info = poi.describe(h["lat"], h["lon"], h["es"], h["hi"], h["days"] > 1)
         info["parks"] = list(dict.fromkeys(poi.short_park(p) for p in info["parks"]))
@@ -281,6 +285,7 @@ def build(data, forced: dict | None = None) -> list[dict]:
             for h in hs:
                 h["default_name"] = ref
     hikes.sort(key=lambda h: h["start_local"], reverse=True)
+    say("done", len(hikes), len(hikes))
     data.__dict__["_hikes"] = (key, hikes)
     return hikes
 

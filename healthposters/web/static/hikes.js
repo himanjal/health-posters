@@ -520,8 +520,36 @@ document.addEventListener("keydown", e => { const row = e.target.closest && e.ta
 $("sort").addEventListener("change", e => { S.sort = e.target.value; save(); list() });
 $("q").addEventListener("input", e => { S.q = e.target.value; list() });
 
+// The first visit reads every hike (routes, climbs, parks and trail names), which can take a while:
+// a ridge draws itself and a walker climbs it as the app reports how far it has got.
+const RIDGE = "M0 150 L40 128 L62 136 L96 104 L118 112 L150 74 L170 86 L196 52 L214 62 L240 26 L262 44 L288 34 L318 70 L340 62 L372 98 L400 92 L440 122 L480 116 L520 150";
+function loader() {
+  $("main").innerHTML = `<div class="trek" role="status" aria-live="polite">
+    <svg viewBox="-10 0 540 170" aria-hidden="true"><path class="r0" d="${RIDGE} Z"/><path class="r1" d="${RIDGE}"/><path class="r2" id="ridge" d="${RIDGE}"/>
+    <g id="walker"><circle r="7" class="halo"/><circle r="4"/></g></svg>
+    <div class="trek-msg" id="trekmsg">Opening your export…</div><div class="dim" id="trekwhy">Only the first visit is slow: the app reads every route, climb and trail name, right here on this computer.</div></div>`;
+  const ridge = $("ridge"), L = ridge.getTotalLength(), walker = $("walker");
+  ridge.style.strokeDasharray = L; let shown = 0, want = .02, stop = false;
+  const place = f => { ridge.style.strokeDashoffset = L * (1 - f); const p = ridge.getPointAtLength(L * f); walker.setAttribute("transform", `translate(${p.x},${p.y})`) };
+  const frame = () => { if (stop) return; shown += (want - shown) * .08 + .0004; shown = Math.min(shown, want + .01, .99); place(shown); requestAnimationFrame(frame) };
+  requestAnimationFrame(frame);
+  const say = p => {
+    const n = p.total, k = Math.min(p.done + 1, n);
+    if (p.stage === "measure" && n) { want = .06 + .5 * p.done / n; return `Measuring your hikes · ${k} of ${n}` }
+    if (p.stage === "place" && n) { want = .56 + .42 * p.done / n; return `Finding the parks and trails · ${k} of ${n}` }
+    if (p.stage === "done") { want = 1; return "Laying out the trail…" }
+    return "Opening your export…" };
+  const poll = async () => {
+    if (stop) return;
+    try { const p = await getJSON(`/jobs/${JID}/api/hikes/progress`); if (!stop && $("trekmsg")) $("trekmsg").textContent = say(p) } catch (e) {}
+    setTimeout(poll, 400) };
+  setTimeout(poll, 250);
+  return () => { stop = true };
+}
+
 async function loadHikes() {
-  const j = await getJSON(`/jobs/${JID}/api/hikes`);
+  const done = loader();
+  let j; try { j = await getJSON(`/jobs/${JID}/api/hikes`) } finally { done() }
   IMP = j.units !== "metric"; HIKES = j.hikes; BYID = {}; ROUTES = {}; DETAIL = {};
   HIKES.forEach(h => { BYID[h.id] = h; (ROUTES[h.route] = ROUTES[h.route] || []).push(h) });
   return j;

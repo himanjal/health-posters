@@ -246,7 +246,7 @@ def test_upload_folder_files_and_required_fields(apple, tmp_path, monkeypatch):
     page = c.get("/").data.decode()
     assert 'id="drop"' in page and 'name="path"' not in page
     assert 'id="person" name="person"' in page and "required" not in page.split('id="person"')[1].split(">")[0]
-    assert 'id="bars"' in page and page.count("/static/home/") >= 4
+    assert 'id="bars"' not in page and 'id="dropbtn"' in page and page.count("/static/home/") >= 4
     assert "googleapis" not in page and "gstatic" not in page and "never leaves this computer" in page
     assert c.get("/static/fonts/dmsans-latin.woff2").status_code == 200
     z = zipfile.ZipFile(apple)

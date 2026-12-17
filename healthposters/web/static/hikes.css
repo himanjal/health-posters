@@ -92,3 +92,13 @@ th:first-child,td:first-child{text-align:left}tr.on td{background:#ddd5c6}
 .regkey span{display:inline-flex;align-items:center;gap:6px}.regkey i{width:10px;height:10px;border-radius:50%;display:inline-block}
 
 .private{display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:600;color:#2F6B55;vertical-align:middle}.private .lock{width:12px;height:12px}
+
+/* the first, slow read of the hikes: a ridge draws itself while a walker climbs it */
+.trek{max-width:520px;margin:48px auto;text-align:center}
+.trek svg{width:100%;height:auto;display:block;overflow:visible}
+.trek .r0{fill:#e9e3d7}.trek .r1{fill:none;stroke:var(--line);stroke-width:2;stroke-linejoin:round}
+.trek .r2{fill:none;stroke:var(--acc);stroke-width:3;stroke-linejoin:round;stroke-linecap:round}
+.trek #walker{fill:var(--ink)}.trek .halo{fill:var(--acc);opacity:.25;animation:trekp 1.4s ease-in-out infinite;transform-origin:center;transform-box:fill-box}
+@keyframes trekp{50%{transform:scale(1.7);opacity:.08}}
+.trek-msg{font-size:17px;margin:18px 0 4px;font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:reduce){.trek .halo{animation:none}}

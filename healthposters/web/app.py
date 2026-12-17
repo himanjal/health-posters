@@ -350,6 +350,7 @@ def create_app() -> Flask:
 
 
 BASE_CSS = """
+[hidden]{display:none!important}   /* a class that sets display (.note, .card) must not undo the hidden attribute */
 .drop{border:2px dashed var(--line);border-radius:14px;padding:28px 18px;text-align:center;cursor:pointer;display:flex;flex-direction:column;gap:6px;align-items:center;margin:8px 0 12px;transition:border-color .15s,background .15s}
 .drop:hover,.drop:focus-visible,.drop.over{border-color:var(--acc);background:rgba(210,87,43,.06);outline:none}
 .drop.has{border-style:solid;border-color:var(--ink)}.drop.need{border-color:#c0392b}
@@ -392,9 +393,14 @@ HOME_CSS = """
 .home h1{font-size:60px;letter-spacing:-.04em;margin:16px 0 10px;line-height:1}
 .lede{font-size:18px;color:var(--sub);margin:0 0 22px;line-height:1.45}
 .drop.strip{padding:0;overflow:hidden;gap:0;background:#FBF8F2;border:1.5px dashed #CFC6B4;margin:0 0 14px}
-.drop.strip svg{display:block;width:100%;height:84px}
-.drop.strip svg rect{transition:height .35s,y .35s}
-.drop-in{padding:16px 18px 22px;display:flex;flex-direction:column;gap:4px;align-items:center}
+.drop-in{padding:24px 18px 24px;display:flex;flex-direction:column;gap:4px;align-items:center;width:100%}
+.drop-ic{width:96px;height:84px;margin-bottom:6px;transition:transform .25s}
+.drop-arrow{transition:transform .25s}.drop:hover .drop-ic,.drop.over .drop-ic{transform:translateY(-3px) rotate(-2deg)}
+.drop:hover .drop-arrow,.drop.over .drop-arrow{transform:translateY(4px)}
+.drop-btn{margin-top:12px;min-height:40px;padding:0 20px;background:#fff;color:var(--ink);border:1.5px solid var(--ink);pointer-events:none}
+.drop:hover .drop-btn{background:var(--ink);color:#fff}.drop.has .drop-btn{background:#fff;color:var(--ink)}
+.drop-bar{width:min(320px,90%);margin-top:14px}.drop.busy .drop-btn{display:none}
+@media(prefers-reduced-motion:reduce){.drop-ic,.drop-arrow{transition:none}}
 .drop.over{border:2px solid var(--acc);background:#FCF1EA}.drop.over b{color:var(--acc)}
 .drop.has{border-style:solid;border-color:var(--ink)}.drop.busy{border-style:solid;border-color:var(--line);cursor:progress}
 .for{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:400;color:var(--sub);margin:0 0 16px}
@@ -449,9 +455,20 @@ INDEX = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name
 <h1>Health Posters</h1>
 <p class="lede">Drop in an Apple Health or Garmin export and get a stack of print-ready posters, and a dashboard to explore them. It all happens right here: nothing is uploaded, ever.</p>
 <div id="drop" class="drop strip" tabindex="0" role="button" aria-describedby="drophelp">
-<svg id="bars" viewBox="0 0 600 84" preserveAspectRatio="none" aria-hidden="true"></svg>
-<div class="drop-in"><b id="dropmsg">Drop your export here</b>
-<span id="drophelp" class="muted">export.zip from Apple Health or Garmin · or choose a <u>file</u> or <a href="#" id="pickdir" style="color:inherit">folder</a><br>It is read right here and never uploaded.</span></div>
+<div class="drop-in">
+<svg class="drop-ic" viewBox="0 0 96 84" aria-hidden="true">
+ <g transform="rotate(-9 30 44)"><rect x="10" y="14" width="40" height="52" rx="3" fill="#E2EBE4" stroke="#C9D8CD"/>
+  <rect x="17" y="44" width="4" height="14" rx="1" fill="#2F6B5A"/><rect x="24" y="36" width="4" height="22" rx="1" fill="#2F6B5A"/><rect x="31" y="48" width="4" height="10" rx="1" fill="#2F6B5A"/><rect x="38" y="40" width="4" height="18" rx="1" fill="#2F6B5A"/></g>
+ <path d="M34 8h28l12 12v52a3 3 0 0 1-3 3H34a3 3 0 0 1-3-3V11a3 3 0 0 1 3-3z" fill="#fff" stroke="#1F2A2A" stroke-width="1.6"/>
+ <path d="M62 8v9a3 3 0 0 0 3 3h9" fill="none" stroke="#1F2A2A" stroke-width="1.6"/>
+ <rect x="38" y="26" width="18" height="3" rx="1.5" fill="#1F2A2A" opacity=".75"/><rect x="38" y="33" width="26" height="2.4" rx="1.2" fill="#CFC6B4"/>
+ <rect x="38" y="54" width="5" height="13" rx="1" fill="#D9A12B"/><rect x="45" y="47" width="5" height="20" rx="1" fill="#2F6B5A"/><rect x="52" y="57" width="5" height="10" rx="1" fill="#2F6B5A"/><rect x="59" y="43" width="5" height="24" rx="1" fill="#D2572B"/>
+ <g class="drop-arrow"><circle cx="76" cy="62" r="14" fill="#D2572B"/><path d="M76 54v14m-6-6 6 6 6-6" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+</svg>
+<b id="dropmsg">Drop your export here</b>
+<span id="drophelp" class="muted">export.zip from Apple Health or Garmin · or <a href="#" id="pickdir" style="color:inherit">its folder</a><br>It is read right here and never uploaded.</span>
+<span class="btn alt drop-btn" id="dropbtn" aria-hidden="true">Choose a file</span>
+<div class="bar drop-bar" id="dropbar" hidden><i></i></div></div>
 <input type="file" id="export" name="export" accept=".zip,.xml,.gpx,.json,.fit" multiple hidden>
 <input type="file" id="exportdir" webkitdirectory multiple hidden>
 </div>
@@ -478,10 +495,8 @@ INDEX = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name
 {% if jobs %}<h2>Your exports</h2><ul class="clean exports">{% for jid,m in jobs %}<li><a href="/jobs/{{jid}}">{{ m.get('name','export') }}</a><span class="muted">{{ (m.get('summary') or {}).get('first_day','') }} – {{ (m.get('summary') or {}).get('last_day','') }}{% if m.get('status') != 'ready' %} · {{ m.get('status') }}{% endif %}</span></li>{% endfor %}</ul>{% endif %}
 <p class="foot">v{{version}}<span id="uptodate"></span> · the pictures above are made from sample data</p>
 </div>
-<script>""" + STRIP_JS + """
-const STEPS = {{ strip|tojson }};
-drawStrip(document.getElementById('bars'), STEPS, 1);
-const fill = f => drawStrip(document.getElementById('bars'), STEPS, f);
+<script>
+const fill = f => { const b = document.getElementById('dropbar'); b.hidden = false; b.firstChild.style.width = Math.round(f * 100) + '%' };
 (function askForUpdate(n) {      // the app asks GitHub in the background: keep asking until the answer is in
   fetch('/api/update').then(r => r.json()).then(u => {
     if (u.state === 'checking') { if (n < 30) setTimeout(() => askForUpdate(n + 1), 1000); return; }
@@ -499,7 +514,9 @@ const form=document.querySelector('form[action="/jobs"]'), zone=document.getElem
       input=document.getElementById('export'), dir=document.getElementById('exportdir');
 let picked=[];   // [{file, path}]
 const size=n=>n>1e9?(n/1e9).toFixed(1)+' GB':n>1e6?(n/1e6).toFixed(0)+' MB':Math.max(1,Math.round(n/1e3))+' KB';
-const show=()=>{if(!picked.length){msg.textContent='Drop your export here';zone.classList.remove('has');return}
+const btn=document.getElementById('dropbtn');
+const show=()=>{if(!picked.length){msg.textContent='Drop your export here';btn.textContent='Choose a file';zone.classList.remove('has');return}
+  btn.textContent='Choose a different file';
   const tot=picked.reduce((a,p)=>a+p.file.size,0), top=new Set(picked.map(p=>p.path.split('/')[0]));
   msg.textContent=(picked.length===1?picked[0].file.name:(top.size===1&&picked[0].path.includes('/')?[...top][0]+' · ':'')+picked.length+' files')+' · '+size(tot);
   zone.classList.add('has')};
